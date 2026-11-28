@@ -77,3 +77,55 @@ def test_read_only_box(demo: Demo) -> None:
     assert text_of(demo.editor) == before
     send(demo.editor, "j")
     assert cursor_of(demo.editor) == Pos(1, 0)
+
+
+def test_command_line_sets_read_only(demo: Demo) -> None:
+    send(demo.editor, ":")
+    assert demo.command_line.isVisible()
+    assert demo.command_line.field.hasFocus()
+    send(demo.command_line.field, "set ro<CR>")
+    assert not demo.command_line.isVisible()
+    assert demo.editor.hasFocus()
+    assert demo.read_only.isChecked()
+    assert demo.editor.isReadOnly()
+    send(demo.editor, ":")
+    send(demo.command_line.field, "set noro<CR>")
+    assert not demo.editor.isReadOnly()
+    assert demo.vim.mode is Mode.NORMAL
+    assert demo.message.text() == ""
+
+
+def test_command_line_errors_and_esc(demo: Demo) -> None:
+    before = text_of(demo.editor)
+    send(demo.editor, ":")
+    send(demo.command_line.field, "bogus 1<CR>")
+    assert demo.message.text() == "E492: Not an editor command: bogus 1"
+    send(demo.editor, ":")
+    assert demo.message.text() == ""  # opening the command line clears the message
+    send(demo.command_line.field, "set nu<CR>")
+    assert demo.message.text() == "E518: Unknown option: nu"
+    send(demo.editor, ":")
+    send(demo.command_line.field, "q<Esc>")
+    assert not demo.command_line.isVisible()
+    assert demo.isVisible()  # Esc dropped :q
+    assert demo.editor.hasFocus()
+    assert text_of(demo.editor) == before
+    assert cursor_of(demo.editor) == Pos(0, 0)
+
+
+def test_command_line_quits(demo: Demo) -> None:
+    send(demo.editor, ":")
+    assert demo.command_line.isVisible()
+    send(demo.command_line.field, "q<CR>")
+    assert not demo.isVisible()
+
+
+def test_colon_only_in_normal_mode(demo: Demo) -> None:
+    send(demo.editor, "i:<Esc>")
+    assert not demo.command_line.isVisible()
+    assert text_of(demo.editor).startswith(":")
+    send(demo.editor, "v:")
+    assert not demo.command_line.isVisible()
+    assert demo.vim.mode is Mode.VISUAL
+    send(demo.editor, "<Esc>:")
+    assert demo.command_line.isVisible()

@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (
     QPlainTextEdit,
 )
 
-from side_vim import Mode, VimMode
+from side_vim import CommandLine, Mode, VimMode
 
 SAMPLE = """\
 side-vim demo. Esc goes back to Normal mode; i, a, I, A, o and O start typing.
@@ -22,6 +22,7 @@ Edit with x, dw, d2j, cw, cc, C, D, dd, yy, yw, p, P and J; u undoes, Ctrl+R red
 Tick "clipboard" to yank to the system clipboard and paste from it.
 v and V select, or drag with the mouse; then move, o, and d c y x p on the selection.
 / and ? open the find bar: type, Enter, then n and N. Esc closes the find bar first.
+: opens the command line. :set ro and :set noro switch read-only; :q closes the demo.
 Scroll with Ctrl+E and Ctrl+Y (a line), Ctrl+D and Ctrl+U (half a screen), Ctrl+F and
 Ctrl+B (a screen). Tick "read-only" to try that; on the Ukrainian layout, ц works as w.
 
@@ -54,7 +55,8 @@ def sample() -> str:
 
 
 class Demo(QMainWindow):
-    """The demo window: an editor with vim keys, a find bar and a status bar."""
+    """The demo window: an editor with vim keys, a find bar, a command line and a
+    status bar."""
 
     def __init__(self) -> None:
         super().__init__()
@@ -93,10 +95,20 @@ class Demo(QMainWindow):
         toggle.toggled.connect(self.mode_label.setVisible)
         clipboard = QCheckBox("clipboard")
         clipboard.toggled.connect(lambda on: setattr(vim, "clipboard", on))
-        read_only = QCheckBox("read-only")
+        self.read_only = read_only = QCheckBox("read-only")
         read_only.toggled.connect(editor.setReadOnly)
         for box in (toggle, clipboard, read_only):
             box.toggled.connect(lambda _: editor.setFocus())
+
+        # a command line: the : key opens it, and Enter runs the command it names
+        self.command_line = CommandLine()
+        self.message = QLabel()
+        self.command_line.register("set", self._set_option)
+        self.command_line.register("q", lambda args: self.close())
+        self.command_line.unknown_command.connect(
+            lambda command: self.message.setText(f"E492: Not an editor command: {command}")
+        )
+        vim.command_hook = self.open_command_line
 
         self._show_mode(vim.mode)
         vim.mode_changed.connect(self._show_mode)
@@ -105,6 +117,8 @@ class Demo(QMainWindow):
         status = self.statusBar()
         status.addWidget(self.mode_label)
         status.addWidget(self.find, 1)
+        status.addWidget(self.command_line, 1)
+        status.addWidget(self.message, 1)
         status.addPermanentWidget(keys_label)
         status.addPermanentWidget(read_only)
         status.addPermanentWidget(clipboard)
@@ -125,6 +139,17 @@ class Demo(QMainWindow):
         self.find.hide()
         self.editor.setFocus()
         return True
+
+    def open_command_line(self) -> None:
+        self.message.clear()
+        self.command_line.open(self.editor)
+
+    def _set_option(self, args: str) -> None:
+        """`:set ro` and `:set noro` switch read-only, like Vim's readonly option."""
+        if args in ("ro", "noro"):
+            self.read_only.setChecked(args == "ro")
+        else:
+            self.message.setText(f"E518: Unknown option: {args}")
 
     def _run_find(self) -> None:
         self.close_find()
