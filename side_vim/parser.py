@@ -57,6 +57,7 @@ SPELL = {"z=": True, "]s": False, "[s": False, "zg": False, "zG": False}
 
 # Commands that take a count but no motion, in Normal mode.
 NORMAL_ACTIONS = {
+    ":": False,
     "p": True,
     "P": True,
     "J": True,

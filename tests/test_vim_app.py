@@ -141,6 +141,16 @@ def test_search_keys_call_the_hook(editor: QPlainTextEdit) -> None:
     assert cursor_of(editor) == Pos(0, 0)
 
 
+def test_colon_calls_the_command_hook_only_in_normal_mode(editor: QPlainTextEdit) -> None:
+    vim = start_vim(editor, T)
+    calls = []
+    vim.command_hook = lambda: calls.append(True)
+    send(editor, ":")
+    assert calls == [True]
+    send(editor, "i:")
+    assert calls == [True]
+
+
 def test_ctrl_w_and_a_key_call_the_window_hook(editor: QPlainTextEdit) -> None:
     vim = start_vim(editor, T)
     send(editor, "<C-w>l")  # no hook: nothing happens

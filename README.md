@@ -57,6 +57,7 @@ Attach one `VimMode` per editor. Import `Mode` to compare `vim.mode` with
 | `vim.pending_changed.connect(callback)` | Calls `callback(text)` with pending keys such as `2d`, or `""` when done. Moving the focus to another widget drops pending keys, as a click in another window does in Vim. Switching apps or opening a menu keeps them. |
 | `vim.escape_hook = callback` | Calls `callback()` before handling Esc. Return `True` if the app used it, for example to close a popup. |
 | `vim.search_hook = callback` | `/` calls `callback(True)`; `?` calls `callback(False)`. The app opens its search UI. |
+| `vim.command_hook = callback` | `:` calls `callback()` in Normal mode. The app opens its command line. |
 | `vim.window_hook = callback` | `Ctrl+W` and one more key call `callback(key)`, such as `"h"` for `Ctrl+W h`. The app moves the focus, for example to a panel beside the editor. |
 | `vim.spell_hook = callback` | The spelling commands call `callback(command, count)`, such as `("z=", None)` or `("]s", 2)`. The app shows suggestions, moves the cursor or adds the word. |
 | `vim.set_search("rent", forward=True)` | Saves the search text and jumps to the next match. `n` repeats in that direction; `N` reverses it. |
@@ -66,6 +67,10 @@ Attach one `VimMode` per editor. Import `Mode` to compare `vim.mode` with
 | `vim.set_enabled(False)` | Restores the plain editor and its cursor. `True` enables Vim in Normal mode. Read the setting through `vim.enabled`. |
 | `vim.detach()` | Removes Vim from the editor. To turn it off for a while, use `set_enabled(False)`. |
 
+Hooks that change focus should do so before returning. If an input method commits
+several characters at once, side-vim passes the rest to the new focus. If the hook
+moves focus later, side-vim handles the rest as Vim keys in the editor.
+
 When the app accepts a search, call `set_search` with its text and direction,
 after `normal()` if the search was opened from Insert mode.
 Search is case-sensitive, wraps around the document, and uses plain text rather
@@ -73,6 +78,32 @@ than regular expressions. Each editor keeps its own search. An empty string
 clears it. In Insert mode or while disabled, `set_search` saves the search without
 moving the cursor. The [demo](https://github.com/sprytnyk/side-vim/blob/main/side_vim/__main__.py)
 shows a find bar and an Esc hook together.
+
+### Command line
+
+`CommandLine` is a widget the app can put in its layout. It reads the command
+name and passes the remaining text to an app-supplied callback. It does not
+save files or close windows itself.
+
+```python
+from side_vim import CommandLine
+
+line = CommandLine()
+layout.addWidget(line)
+line.register("w", lambda args: save_current_sheet())
+line.register("q", lambda args: window.close())
+vim.command_hook = lambda: line.open(editor)
+```
+
+`open(origin)` shows an empty field and returns focus to `origin` on Enter or
+Esc. Apps can also open it from another pane. An empty command does nothing;
+an unregistered command emits `line.unknown_command` with the entered text.
+`register` replaces an existing name, and `unregister(name)` removes it. The
+app decides how to handle arguments and report errors. The command line does
+not interpret Vim ranges, abbreviations or history.
+
+Apps can also import `split_clusters`, `utf16_len` and `char_class` from
+`side_vim` for text handling consistent with its Vim keys.
 
 The unnamed register is shared between editors in the same process. With
 `clipboard=False`, yank in one editor and paste in another. With `clipboard=True`,
@@ -95,6 +126,7 @@ repeats the typed text: `3ix<Esc>` inserts `xxx`.
 | Select | `v` for characters, `V` for lines; motions extend the selection |
 | Edit a selection | `d c y x p r ~`; `o` switches its ends |
 | Search | `/ ?` through the app hook, then `n N` |
+| Command line | `:` through the app hook in Normal mode |
 | Scroll a line | `Ctrl+E`, `Ctrl+Y` |
 | Scroll half a screen | `Ctrl+D`, `Ctrl+U` |
 | Scroll a screen | `Ctrl+F`, `Ctrl+B` |
@@ -113,7 +145,7 @@ code such as `065` or `u20ac`. `Ctrl+K` and two characters put in a
 `r`. These work as in Vim.
 
 This release has only the keys above. It has no repeat (`.`), text objects,
-`f t`, `g~ gu gU`, colon commands, macros, marks, named registers or block
+`f t`, `g~ gu gU`, built-in colon commands, macros, marks, named registers or block
 selection.
 
 ## Differences from Vim
@@ -130,7 +162,7 @@ side-vim follows Vim 9.1 with its default settings, except for these:
 - After `r Ctrl+V` and part of a code, such as `r Ctrl+V 6`, a key with no
   character, such as an arrow, ends the code. Vim then also runs that key as a
   command, but side-vim drops it.
-- Search uses plain text, not regular expressions. There is no command line.
+- Search uses plain text, not regular expressions.
   `/` and `?` call `search_hook`, then the app shows its own search box and
   passes the text to `set_search`.
 - side-vim has no windows. `Ctrl+W` and the key after it go to `window_hook`,

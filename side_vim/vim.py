@@ -28,7 +28,7 @@ from contextlib import contextmanager, suppress
 from dataclasses import dataclass
 from typing import overload
 
-from PySide6.QtCore import QEvent, QObject, Qt, QTimer, Signal
+from PySide6.QtCore import QCoreApplication, QEvent, QObject, Qt, QTimer, Signal
 from PySide6.QtGui import (
     QFocusEvent,
     QGuiApplication,
@@ -38,7 +38,7 @@ from PySide6.QtGui import (
     QTextCursor,
     QTextDocument,
 )
-from PySide6.QtWidgets import QPlainTextEdit
+from PySide6.QtWidgets import QApplication, QPlainTextEdit
 
 from side_vim.caret import Caret, char_width
 from side_vim.edits import Register, copy_chars, join, join_parts, undo_cursor, visual_start
@@ -153,6 +153,7 @@ class VimMode(QObject):
     (it closed a popup, say), vim does nothing else with that Esc.
     search_hook: `/` calls it with True, `?` with False. The app shows its search, and
     passes the text to set_search.
+    command_hook: `:` calls it in Normal mode. The app opens its command line.
     window_hook: Ctrl+W and one more key call it with that key, in Normal mode: "h"
     for Ctrl+W h, Ctrl+W Ctrl+H and Ctrl+W Left. The app moves the focus, to a panel
     beside the editor say.
@@ -162,6 +163,10 @@ class VimMode(QObject):
     read-only editor.
     layout_map: keys outside Insert mode go through it, so a Cyrillic letter works as
     the Latin key in the same place. UKRAINIAN by default; None turns it off.
+
+    Hooks that change focus should do so before returning. If an input method sends
+    several characters at once, vim passes the rest to the new focus. If the hook moves
+    focus later, vim handles the rest as keys in the editor.
     """
 
     mode_changed = Signal(Mode)
@@ -178,6 +183,7 @@ class VimMode(QObject):
         self.clipboard = False
         self.escape_hook: Callable[[], bool] | None = None
         self.search_hook: Callable[[bool], None] | None = None
+        self.command_hook: Callable[[], None] | None = None
         self.window_hook: Callable[[str], None] | None = None
         self.spell_hook: Callable[[str, int | None], None] | None = None
         self.layout_map: dict[str, str] | None = UKRAINIAN
@@ -240,6 +246,7 @@ class VimMode(QObject):
         normal = both | dict.fromkeys(OPERATORS, self._operate)
         normal |= dict.fromkeys(INSERT_COMMANDS, self._start_insert)
         normal |= {
+            ":": self._open_command,
             "p": self._paste,
             "P": self._paste,
             "J": self._join,
@@ -430,11 +437,15 @@ class VimMode(QObject):
         self._feed(token)
         return True
 
-    def _feed(self, token: str) -> None:
+    def _feed(self, token: str) -> bool:
         command = self._parser.feed(token, visual=self._mode in VISUAL_MODES)
         self._emit_pending()
         if command is not None:
+            focus = QApplication.focusWidget()
             self._run(command)
+            is_hook = command.name in (":", "/", "?", WINDOW) or command.name in SPELL
+            return is_hook and QApplication.focusWidget() is not focus
+        return False
 
     def _input_keys(self, text: str) -> None:
         """Text from an input method outside Insert mode, as keys one by one. If one of
@@ -446,7 +457,13 @@ class VimMode(QObject):
                 cursor.insertText("".join(chars[i:]))
                 self._editor.setTextCursor(cursor)
                 return
-            self._feed(self._mapped(ch))
+            if self._feed(self._mapped(ch)):
+                target = QApplication.focusWidget()
+                if target is not None and i + 1 < len(chars):
+                    event = QInputMethodEvent()
+                    event.setCommitString("".join(chars[i + 1 :]))
+                    QCoreApplication.sendEvent(target, event)
+                return
 
     def _escape(self) -> None:
         if self._mode is Mode.INSERT:
@@ -467,6 +484,10 @@ class VimMode(QObject):
     def _open_search(self, command: Command) -> None:
         if self.search_hook is not None:
             self.search_hook(command.name == "/")
+
+    def _open_command(self, command: Command) -> None:
+        if self.command_hook is not None:
+            self.command_hook()
 
     def _window(self, command: Command) -> None:
         if self.window_hook is not None and command.key is not None:
