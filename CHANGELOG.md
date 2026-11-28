@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.3.0 - 2026-11-29
+
+### Features
+
+- Add `CommandLine`, a widget the app puts in its layout. It passes each command
+  to a callback the app registers and emits `unknown_command` for a name it
+  doesn't know. Enter or Esc gives the focus back to the widget that opened it.
+- In Normal mode, `:` calls a new `command_hook`, so the app can open its command
+  line.
+- Export `split_clusters`, `utf16_len` and `char_class`, so the app can split
+  text into characters and words the same way the Vim keys do.
+- The demo (`make run`) has a command line. `:set ro` and `:set noro` switch
+  read-only mode, and `:q` closes the demo.
+
+### Fixes
+
+- Replacing the text with `setPlainText` during a Visual selection no longer loops
+  until Python's recursion limit. Vim ends in Normal mode at the start of the new
+  text.
+- An input method can commit several characters at once. If a hook moves the
+  focus partway through, the rest now goes to the new focus instead of running as
+  Vim keys.
+
 ## 0.2.1 - 2026-11-15
 
 ### Fixes
