@@ -42,6 +42,7 @@ from PySide6.QtWidgets import QPlainTextEdit
 
 from side_vim.caret import Caret, char_width
 from side_vim.edits import Register, copy_chars, join, join_parts, undo_cursor, visual_start
+from side_vim.focus import KEEPS_KEYS
 from side_vim.keys import ESC, key_token, map_layout
 from side_vim.layouts import UKRAINIAN
 from side_vim.mode import Mode
@@ -141,15 +142,6 @@ class _Insert:
     messy: bool = False  # the app undid or redid something during the session
     no_lines: bool = False  # VimMode._no_lines when the session started
     edited: bool = False  # the text changed during the session, even if back as it was
-
-
-# Losing the focus for these reasons keeps the pending keys. Another app's window or a
-# menu has the focus only for a while.
-KEEPS_KEYS = (
-    Qt.FocusReason.ActiveWindowFocusReason,
-    Qt.FocusReason.PopupFocusReason,
-    Qt.FocusReason.MenuBarFocusReason,
-)
 
 
 class VimMode(QObject):
