@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 import shiboken6
-from PySide6.QtCore import QEvent
+from PySide6.QtCore import QEvent, QMessageLogContext, QtMsgType, qInstallMessageHandler
 from PySide6.QtWidgets import QApplication, QPlainTextEdit
 
 import side_vim.vim as vim_module
@@ -50,6 +50,23 @@ def flush_deletes() -> Iterator[None]:
     app = QApplication.instance()
     if app is not None:
         app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+
+
+@pytest.fixture
+def qt_errors(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[str]]:
+    """Python errors raised in Qt's callbacks, and Qt's own warnings, while the test
+    runs. Qt prints both and goes on, so a test passes unless it checks them. This
+    leaves out the offscreen platform's note about size hints."""
+    found: list[str] = []
+
+    def on_message(kind: QtMsgType, context: QMessageLogContext, message: str) -> None:
+        if "propagateSizeHints" not in message:
+            found.append(message)
+
+    monkeypatch.setattr("sys.excepthook", lambda kind, error, trace: found.append(repr(error)))
+    previous = qInstallMessageHandler(on_message)
+    yield found
+    qInstallMessageHandler(previous)
 
 
 @pytest.fixture

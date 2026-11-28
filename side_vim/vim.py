@@ -671,6 +671,10 @@ class VimMode(QObject):
         if not self._enabled or self._busy or self._mode is Mode.INSERT:
             return
         cursor = self._editor.textCursor()
+        if cursor.isNull():
+            # With a selection, Qt's setPlainText signals a move while it has no
+            # cursor yet. It signals again once it has one.
+            return
         if self._mode in VISUAL_MODES:
             self._visual_cursor_moved(cursor)
             return

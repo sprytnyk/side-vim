@@ -554,6 +554,39 @@ def test_visual_mode_matches_the_model(editor: QPlainTextEdit, seed: int) -> Non
 
 
 @pytest.mark.parametrize("seed", range(SEED_COUNT))
+def test_new_text_from_the_app_in_visual_mode(
+    editor: QPlainTextEdit, qt_errors: list[str], seed: int
+) -> None:
+    """The app calls setPlainText during a Visual selection. Qt and vim report no
+    errors, vim ends in Normal mode at the start of any new text that isn't empty,
+    and keys work on the new text."""
+    rng = random.Random(9000 + seed)
+    motions = sorted(MOTIONS)
+    for _ in range(SAMPLES):
+        lines = random_lines(rng)
+        editor.setPlainText(as_text(lines))
+        vim = VimMode(editor)
+        put_cursor(editor, random_pos(rng, lines))
+        keys = [rng.choice("vV")] + [rng.choice(motions) for _ in range(rng.randint(0, 3))]
+        keys += ["o"] if rng.random() < 0.3 else []
+        send(editor, "".join(keys))
+        new = random_lines(rng)
+        editor.setPlainText(as_text(new))
+        what = (lines, keys, new)
+        assert qt_errors == [], what
+        if as_text(new):
+            assert vim.mode is Mode.NORMAL, what
+            assert cursor_of(editor) == Pos(0, 0), what
+        send(editor, "<Esc>x")
+        after_x = [new[0][1:], *new[1:]]
+        assert vim.mode is Mode.NORMAL, what
+        assert text_of(editor) == as_text(after_x), what
+        assert cursor_of(editor) == on_a_char(after_x, Pos(0, 0)), what
+        assert qt_errors == [], what
+        vim.detach()
+
+
+@pytest.mark.parametrize("seed", range(SEED_COUNT))
 def test_a_selection_made_outside_vim_is_kept(editor: QPlainTextEdit, seed: int) -> None:
     """A selection from the mouse or the app, at any character edges: Visual mode keeps
     the same characters selected, and y yanks them."""

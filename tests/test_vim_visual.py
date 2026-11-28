@@ -323,14 +323,26 @@ def test_the_app_changing_text_elsewhere_keeps_the_selection(editor: QPlainTextE
     assert vim_module._register == Register("gh", linewise=False)
 
 
-def test_new_text_from_the_app_ends_visual_mode(editor: QPlainTextEdit) -> None:
+@pytest.mark.parametrize("keys", ["v", "vl", "vh", "V", "Vj", "vjo"])
+@pytest.mark.parametrize(
+    ("new", "after_x"), [("other", "ther"), (f"{FAMILY}x\n\t{UA}", f"x\n\t{UA}")]
+)
+def test_new_text_from_the_app_ends_visual_mode(
+    editor: QPlainTextEdit, qt_errors: list[str], keys: str, new: str, after_x: str
+) -> None:
+    """Qt signals a cursor move while setPlainText has no cursor yet. When vim moved
+    the cursor then, Qt signalled again, and so on until Python hit its recursion
+    limit."""
     vim = start_vim(editor, T, 1, 2)
-    send(editor, "Vj")
-    editor.setPlainText("other")
+    send(editor, keys)
+    editor.setPlainText(new)
+    assert qt_errors == []
     assert vim.mode is Mode.NORMAL
     assert caret_of(vim) is None
+    assert cursor_of(editor) == Pos(0, 0)
     send(editor, "x")
-    assert text_of(editor) == "ther"
+    assert text_of(editor) == after_x
+    assert qt_errors == []
 
 
 def test_a_selection_by_the_app_in_visual_mode(editor: QPlainTextEdit) -> None:
