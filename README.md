@@ -231,9 +231,9 @@ On each push to `main`, GitHub Actions runs the Linux test suite and updates the
 coverage badge. The test log lists the 15 slowest setup, test or cleanup steps.
 
 On a Mac, `make mac-keys` opens the demo and presses keys through macOS. It checks
-Ctrl and Cmd keys, search, read-only mode and the Ukrainian layout, and prints PASS
-or FAIL for each. Start it on the English (ABC) layout with Ukrainian-PC installed,
-and don't type until it finishes.
+Ctrl and Cmd keys, search, the command line, read-only mode and the Ukrainian
+layout, and prints PASS or FAIL for each. Start it on the English (ABC) layout
+with Ukrainian-PC installed, and don't type until it finishes.
 
 ## Release
 

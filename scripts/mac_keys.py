@@ -539,6 +539,31 @@ def check_find_bar_esc():
     return ok, f"opened={opened} closed={closed} editor focus={focus} normal={normal}"
 
 
+@check(": set ro, set noro, an unknown command, Esc")
+def check_command_line():
+    line = demo.command_line
+    try:
+        press_keys(":")
+        opened = line.isVisible() and line.field.hasFocus()
+        press_keys("set ro<CR>")
+        read_only = editor.isReadOnly() and editor.hasFocus() and not line.isVisible()
+        press_keys(":set noro<CR>")
+        writable = not editor.isReadOnly()
+        press_keys(":bogus<CR>")
+        error = demo.message.text()
+        press_keys(":q<Esc>")
+        closed = not line.isVisible() and demo.isVisible() and editor.hasFocus()
+    finally:
+        demo.read_only.setChecked(False)
+    kept = text() == sample() and pos() == (0, 0) and demo.vim.mode is Mode.NORMAL
+    want_error = "E492: Not an editor command: bogus"
+    ok = opened and read_only and writable and error == want_error and closed and kept
+    return ok, (
+        f"opened={opened} set ro={read_only} set noro={writable} error {error!r} "
+        f"Esc closed={closed} text, cursor and Normal kept={kept}"
+    )
+
+
 @check("read-only: scroll, v, o, y, x, i")
 def check_read_only():
     boxes["read-only"].click()
@@ -727,6 +752,21 @@ def check_ukrainian_replace():
         chars = press("r") + press("w")  # к, ц
         replaced = text() == changed(0, 0, "ц") and pos() == (0, 0)
     return replaced, f"layout {layout}; typed {chars}, put in ц={replaced}"
+
+
+@check("Ukrainian: Ж opens the command line")
+def check_ukrainian_command_line():
+    line = demo.command_line
+    with ukrainian_layout() as layout:
+        if layout is None:
+            return False, "Ukrainian-PC input source not found"
+        chars = press(";", SHIFT)  # Ж
+        opened = line.isVisible() and line.field.hasFocus()
+        press("Esc")
+        closed = not line.isVisible() and editor.hasFocus()
+    kept = text() == sample() and pos() == (0, 0)
+    ok = opened and closed and kept
+    return ok, f"layout {layout}; Ж {chars!r} opened={opened} Esc closed={closed} kept={kept}"
 
 
 @check("vim checkbox off/on")
