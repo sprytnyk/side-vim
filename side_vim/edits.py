@@ -94,13 +94,7 @@ def undo_cursor(lines: Sequence[Line], saved: Pos | None, first: int, last: int)
     line, on its first non-blank.
     """
     last_line = len(lines) - 1
-    if saved is not None and first - 1 <= saved.line <= last + 1:
-        line = saved.line
-    else:
-        line = first
-        if saved is not None and saved.line + 1 == line and line > 0:
-            # off by one line: back where the change was made (undoing an `o`)
-            line = saved.line
+    line = saved.line if saved is not None and first - 1 <= saved.line <= last + 1 else first
     line = min(max(line, 0), last_line)
     text = lines[line]
     col = saved.col if saved is not None and saved.line == line else first_non_blank(text)
