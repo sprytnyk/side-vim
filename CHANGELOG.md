@@ -1,5 +1,34 @@
 # Changelog
 
+## 0.4.0 - 2026-12-23
+
+### Features
+
+- To share the unnamed register between selected editors, pass the same
+  `RegisterStore` to each `VimMode(editor, registers=store)`. By default, all
+  editors in the same process still share one register. Apps can read and
+  write `Register` values directly.
+
+### Fixes
+
+- The clipboard now keeps the selection type even if another editor pastes
+  immediately. A character selection can end in a newline without turning
+  into a whole-line paste.
+- Undo and redo now track edits from other editors that share the document.
+  Updating syntax highlighting keeps the undo history and cursor position.
+- Stop an edit if a Qt callback replaces the document, changes the text to
+  edit or makes the editor read-only. Formatting alone no longer stops the edit.
+- After `r Ctrl+E` or `r Ctrl+Y` copies past the end of a shorter line, the
+  cursor now lands on the same character as in Vim.
+
+### Changes
+
+- Skip a repeated paste if the total would exceed 1,000,000 characters.
+  If a repeated insert would exceed that limit, insert the text only once.
+  The limit does not apply to single pastes.
+- Search and scrolling now read only the lines they need. Entering Visual
+  mode and starting an insert no longer require a copy of the whole document.
+
 ## 0.3.0 - 2026-11-29
 
 ### Features
