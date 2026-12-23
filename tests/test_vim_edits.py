@@ -355,6 +355,29 @@ def test_clipboard_keeps_the_kind_of_our_own_yank(editor: QPlainTextEdit) -> Non
     assert vim.registers.read(clipboard=True) == Register("x\n", linewise=True)
 
 
+@pytest.mark.parametrize(("redirect", "expected"), [(False, "ax\nb"), (True, "aQb")])
+def test_clipboard_listener_sees_the_selection_type(
+    editor: QPlainTextEdit, redirect: bool, expected: str
+) -> None:
+    clipboard = QGuiApplication.clipboard()
+    source = start_vim(editor, "x\ny")
+    peer = QPlainTextEdit()
+    target = start_vim(peer, "ab")
+    source.clipboard = target.clipboard = True
+
+    def paste() -> None:
+        clipboard.dataChanged.disconnect(paste)
+        if redirect:
+            clipboard.setText("Q")
+        send(peer, "p")
+
+    clipboard.dataChanged.connect(paste)
+    send(editor, "yy" if redirect else "v$y")
+    assert text_of(peer) == expected
+    send(peer, "u0p")
+    assert text_of(peer) == expected
+
+
 def test_clipboard_off_pastes_the_register(editor: QPlainTextEdit) -> None:
     QGuiApplication.clipboard().setText("from the clipboard")
     start_vim(editor, "abc", 0, 0)

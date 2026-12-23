@@ -31,7 +31,6 @@ from typing import overload
 from PySide6.QtCore import QCoreApplication, QEvent, QObject, Qt, QTimer, Signal
 from PySide6.QtGui import (
     QFocusEvent,
-    QGuiApplication,
     QInputMethodEvent,
     QKeyEvent,
     QKeySequence,
@@ -74,6 +73,7 @@ from side_vim.parser import (
     Parser,
     changes_text,
 )
+from side_vim.registers import RegisterStore
 from side_vim.scroll import SCROLL_KEYS, scroll
 from side_vim.search import Pattern, search
 from side_vim.text import PARAGRAPH_SEPARATOR, Lines, split_clusters, utf16_len
@@ -82,7 +82,6 @@ from side_vim.unicode import switch_case
 VISUAL_MODES = frozenset({Mode.VISUAL, Mode.VISUAL_LINE})
 
 KEEP_ANCHOR = QTextCursor.MoveMode.KeepAnchor
-LINEWISE_PROPERTY = "side_vim_linewise"
 
 # Qt's own keys that change the text, like Ctrl+V. Outside Insert mode they do nothing,
 # so only vim's commands edit there.
@@ -97,32 +96,6 @@ QT_EDIT_KEYS = (
 
 # The editor draws its cursor only if one of these is on.
 DRAWS_CURSOR = Qt.TextInteractionFlag.TextEditable | Qt.TextInteractionFlag.TextSelectableByKeyboard
-
-
-class RegisterStore:
-    def __init__(self) -> None:
-        self._value = Register()
-
-    def write(self, value: Register, *, clipboard: bool = False) -> None:
-        self._value = value
-        if clipboard:
-            system = QGuiApplication.clipboard()
-            system.setText(value.text)
-            data = system.mimeData()
-            if data is not None:
-                data.setProperty(LINEWISE_PROPERTY, value.linewise)
-
-    def read(self, *, clipboard: bool = False) -> Register:
-        if not clipboard:
-            return self._value
-        data = QGuiApplication.clipboard().mimeData()
-        if data is None:
-            return Register()
-        text = data.text().replace("\r\n", "\n")
-        linewise = data.property(LINEWISE_PROPERTY)
-        if linewise is None:
-            linewise = text.endswith("\n")
-        return Register(text, linewise)
 
 
 _default_registers = RegisterStore()
