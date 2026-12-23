@@ -406,6 +406,42 @@ def swap_in(editor: QPlainTextEdit, text: str, revision: int) -> None:
     editor.setDocument(document)
 
 
+def test_visual_delete_stops_when_the_app_swaps_documents(
+    editor: QPlainTextEdit, qt_errors: list[str]
+) -> None:
+    vim = start_vim(editor, "abc\ndef")
+    send(editor, "Vj")
+
+    def switch_document(mode: Mode) -> None:
+        if mode is Mode.NORMAL:
+            swap_in(editor, "new\ntext", editor.document().revision())
+
+    vim.mode_changed.connect(switch_document)
+    send(editor, "d")
+    assert text_of(editor) == "new\ntext"
+    assert cursor_of(editor) == Pos(0, 0)
+    assert vim.registers.read() == Register()
+    assert qt_errors == []
+
+
+@pytest.mark.parametrize("keys", ["vlc", "cw", "o"])
+def test_insert_command_stops_when_insert_callback_reloads_text(
+    editor: QPlainTextEdit, qt_errors: list[str], keys: str
+) -> None:
+    vim = start_vim(editor, "abc")
+
+    def reload_text(mode: Mode) -> None:
+        if mode is Mode.INSERT:
+            editor.setPlainText("NEW TEXT")
+
+    vim.mode_changed.connect(reload_text)
+    send(editor, keys)
+    assert text_of(editor) == "NEW TEXT"
+    assert vim.mode is Mode.NORMAL
+    assert not editor.document().isUndoAvailable()
+    assert qt_errors == []
+
+
 def test_undo_steps_stay_with_their_document(editor: QPlainTextEdit) -> None:
     start_vim(editor, "ab")
     send(editor, "xxdd")  # the last step is one only vim has: an empty line to none

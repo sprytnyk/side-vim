@@ -46,6 +46,9 @@ def run(editor: QPlainTextEdit, keys: str) -> None:
         ("a" + FAMILY + "b", 0, 0, "yl|lvp", "aab", (0, 1), (FAMILY, False)),
         ("ab\n" + UA, 0, 0, "yy|jvp", "ab\n\nab\n", (2, 0), (UA, False)),
         (UA + "\nab", 0, 0, "jyl|kVp", "a\nab", (0, 0), (UA + "\n", True)),
+        ("a\n", 0, 0, "yl|jvd", "a\n", (1, 0), ("a", False)),
+        ("a\n", 0, 0, "yl|jvy", "a\n", (1, 0), ("", False)),
+        ("a\n", 0, 0, "yl|jvcZ<Esc>", "a\nZ", (1, 0), ("a", False)),
     ],
 )
 def test_whole_characters(
@@ -338,6 +341,28 @@ def test_new_text_from_the_app_ends_visual_mode(
     assert cursor_of(editor) == Pos(0, 0)
     send(editor, "x")
     assert text_of(editor) == after_x
+    assert qt_errors == []
+
+
+@pytest.mark.parametrize("keys", ["d", "x", "c", "y", "p", "~", "rZ", "<Esc>", "v"])
+def test_visual_command_stops_when_normal_callback_reloads_text(
+    editor: QPlainTextEdit, qt_errors: list[str], keys: str
+) -> None:
+    vim = start_vim(editor, "abc")
+    vim.registers.write(Register("X"))
+    send(editor, "vl")
+
+    def reload_text(mode: Mode) -> None:
+        if mode is Mode.NORMAL:
+            editor.setPlainText("NEW TEXT")
+
+    vim.mode_changed.connect(reload_text)
+    send(editor, keys)
+    assert text_of(editor) == "NEW TEXT"
+    assert cursor_of(editor) == Pos(0, 0)
+    assert vim.registers.read() == Register("X")
+    assert vim.mode is Mode.NORMAL
+    assert not editor.document().isUndoAvailable()
     assert qt_errors == []
 
 
