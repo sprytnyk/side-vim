@@ -437,6 +437,24 @@ def test_clipboard_reload_stops_edit(editor: QPlainTextEdit, keys: str) -> None:
     assert vim.mode is Mode.NORMAL
 
 
+def test_excessive_insert_count_keeps_typed_text_once(editor: QPlainTextEdit) -> None:
+    start_vim(editor, "abc")
+    send(editor, "500001ixy<Esc>")
+    assert text_of(editor) == "xyabc"
+    send(editor, "u")
+    assert text_of(editor) == "abc"
+
+
+@pytest.mark.parametrize("keys", ["1000000000p", "1000000000P", "vl1000000000p"])
+def test_excessive_paste_keeps_text_and_register(editor: QPlainTextEdit, keys: str) -> None:
+    vim = start_vim(editor, "abc")
+    vim.registers.write(Register("old"))
+    send(editor, keys)
+    assert text_of(editor) == "abc"
+    assert vim.registers.read() == Register("old")
+    assert not editor.document().isUndoAvailable()
+
+
 def test_clipboard_off_pastes_the_register(editor: QPlainTextEdit) -> None:
     QGuiApplication.clipboard().setText("from the clipboard")
     start_vim(editor, "abc", 0, 0)

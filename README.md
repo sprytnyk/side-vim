@@ -67,6 +67,9 @@ the editor. Run `python -m side_vim` to try the
 Counts work with motions and edits. For example, `3w` moves three words,
 `2dd` deletes two lines and `3ix<Esc>` inserts `xxx`.
 
+If a count would produce more than 1,000,000 characters, side-vim skips
+the repeated paste or inserts what you typed just once.
+
 After `r`, press Enter for a line break, `Ctrl+E` to copy from below or
 `Ctrl+Y` to copy from above. Use `Ctrl+V` for a literal key or a character
 code such as `u20ac`. Use `Ctrl+K` for a

@@ -83,6 +83,7 @@ from side_vim.unicode import switch_case
 VISUAL_MODES = frozenset({Mode.VISUAL, Mode.VISUAL_LINE})
 
 KEEP_ANCHOR = QTextCursor.MoveMode.KeepAnchor
+MAX_REPEAT_CHARS = 1_000_000
 
 # Qt's own keys that change the text, like Ctrl+V. Outside Insert mode they do nothing,
 # so only vim's commands edit there.
@@ -100,6 +101,10 @@ DRAWS_CURSOR = Qt.TextInteractionFlag.TextEditable | Qt.TextInteractionFlag.Text
 
 
 _default_registers = RegisterStore()
+
+
+def can_repeat(text: str, count: int) -> bool:
+    return count == 1 or count * len(text) <= MAX_REPEAT_CHARS
 
 
 def takes_nothing(r: Range, no_lines: bool) -> bool:
@@ -1040,6 +1045,8 @@ class VimMode(QObject):
         of their own; part of a line put over whole lines becomes a line."""
         count = command.count or 1
         register = self.registers.read(clipboard=self.clipboard)
+        if not can_repeat(register.text, count):
+            return
         target = self._leave_visual(command)
         if target is None:
             return
@@ -1075,9 +1082,9 @@ class VimMode(QObject):
 
     def _paste(self, command: Command) -> None:
         register = self.registers.read(clipboard=self.clipboard)
-        if not register.text:
-            return
         count = command.count or 1
+        if not register.text or not can_repeat(register.text, count):
+            return
         lines = self._lines()
         pos = self._pos(lines)
         after = command.name == "p"
@@ -1378,6 +1385,8 @@ class VimMode(QObject):
         if typed is None or not (typed or insert.open_line):
             return
         chunk = "\n" + typed if insert.open_line else typed
+        if not can_repeat(chunk, insert.count):
+            return
         cursor.clearSelection()
         cursor.insertText(chunk * (insert.count - 1))
         self._editor.setTextCursor(cursor)
