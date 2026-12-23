@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.4.1 - 2026-12-24
+
+### Changes
+
+- Split `VimMode` into smaller parts and group the code into `core`, `editor`
+  and `text` packages. Existing imports and Vim key bindings stay the same.
+
 ## 0.4.0 - 2026-12-23
 
 ### Features
