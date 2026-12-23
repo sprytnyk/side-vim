@@ -41,7 +41,7 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import QApplication, QPlainTextEdit
 
 from side_vim.caret import Caret, char_width
-from side_vim.edits import Register, copy_chars, join, join_parts, undo_cursor, visual_start
+from side_vim.edits import Register, copy_with_cursor, join, join_parts, undo_cursor, visual_start
 from side_vim.focus import KEEPS_KEYS
 from side_vim.keys import ESC, key_token, map_layout
 from side_vim.layouts import UKRAINIAN
@@ -886,17 +886,18 @@ class VimMode(QObject):
         # Qt turns a carriage return into a line break, so it can't go in
         if pos.col + count > len(lines[pos.line]) or char == "\r":
             return
-        cursor = Pos(pos.line, pos.col + count - 1)
         if char == LINE_BREAK:
             new = "\n"
             cursor = Pos(pos.line + 1, 0)
         elif char in (BELOW, ABOVE):
             line = pos.line + (1 if char == BELOW else -1)
             other = lines[line] if 0 <= line < len(lines) else ()
-            copied = copy_chars(lines[pos.line], pos.col, count, other, self._tabstop())
+            copied, col = copy_with_cursor(lines[pos.line], pos.col, count, other, self._tabstop())
             new = "".join(copied)
+            cursor = Pos(pos.line, col)
         else:
             new = char * count
+            cursor = Pos(pos.line, pos.col + count - 1)
         with self._change(pos) as edit:
             edit.setPosition(self._to_qt(lines, pos))
             edit.setPosition(self._to_qt(lines, Pos(pos.line, pos.col + count)), KEEP_ANCHOR)

@@ -6,7 +6,7 @@ operators. No Qt here.
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from side_vim.motions import BLANKS, Line, Pos, char_at_screen_col, first_non_blank, screen_col
+from side_vim.motions import BLANKS, Line, Pos, first_non_blank, screen_col, screen_index, width_at
 
 
 @dataclass(frozen=True)
@@ -50,19 +50,39 @@ def join(lines: Sequence[str]) -> tuple[str, int]:
 
 
 def copy_chars(line: Line, col: int, count: int, other: Line, tabstop: int = 8) -> list[str]:
-    """What vim's r Ctrl+E and r Ctrl+Y make of count characters from col: each becomes
-    the character at its screen column in the other line, below or above. One with
-    nothing there stays. The first one's column is where vim shows the cursor, the
-    last cell of a tab; the others' is their first cell, in the line as changed so far.
+    return copy_with_cursor(line, col, count, other, tabstop)[0]
+
+
+def copy_with_cursor(
+    line: Line, col: int, count: int, other: Line, tabstop: int = 8
+) -> tuple[list[str], int]:
+    """Return the replacement text and cursor column for r Ctrl+E and r Ctrl+Y.
+
+    If the cursor starts on a tab, Vim uses its last cell for the first copy.
+    Each subsequent copy uses the first cell of the next character after the
+    previous replacement. Once the other line ends, Vim leaves the text alone
+    and advances one UTF-8 byte per remaining replacement.
     """
-    chars = list(line)
-    for i in range(col, col + count):
-        # cut at i, the line ends there, so screen_col gives the first cell even of a tab
-        vcol = screen_col(chars, i, tabstop) if i == col else screen_col(chars[:i], i, tabstop)
-        found = char_at_screen_col(other, vcol, tabstop)
-        if found is not None:
-            chars[i] = found
-    return chars[col : col + count]
+    chars = list(line[col : col + count])
+    dest_start = screen_col(line[:col], col, tabstop) if other else 0
+    source_col = source_start = 0
+    for i, ch in enumerate(chars):
+        target = dest_start
+        if i == 0 and ch == "\t":
+            target += width_at(ch, dest_start, tabstop) - 1
+        if target < source_start:
+            source_col = source_start = 0
+        source_col, source_start = screen_index(other, target, tabstop, source_col, source_start)
+        if source_col == len(other):
+            bytes_left = len(chars) - i
+            for index in range(i, len(chars)):
+                bytes_left -= len(chars[index].encode("utf-8", "surrogatepass"))
+                if bytes_left <= 0:
+                    return chars, col + index
+            break
+        chars[i] = other[source_col]
+        dest_start += width_at(chars[i], dest_start, tabstop)
+    return chars, col + len(chars) - 1
 
 
 def undo_cursor(lines: Sequence[Line], saved: Pos | None, first: int, last: int) -> Pos:

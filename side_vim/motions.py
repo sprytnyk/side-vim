@@ -211,8 +211,10 @@ def first_non_blank(text: Line) -> int:
     return col
 
 
-def _width(ch: str, vcol: int, tabstop: int) -> int:
+def width_at(ch: str, vcol: int, tabstop: int) -> int:
     """Screen cells a character takes when it starts at screen column vcol."""
+    if " " <= ch <= "~":
+        return 1
     if ch == "\t":
         return tabstop - vcol % tabstop
     return cell_width(ch)
@@ -223,22 +225,28 @@ def screen_col(text: Line, col: int, tabstop: int = 8) -> int:
     last cell of a tab."""
     vcol = 0
     for ch in text[:col]:
-        vcol += _width(ch, vcol, tabstop)
+        vcol += width_at(ch, vcol, tabstop)
     if col < len(text) and text[col] == "\t":
-        vcol += _width("\t", vcol, tabstop) - 1
+        vcol += width_at("\t", vcol, tabstop) - 1
     return vcol
+
+
+def screen_index(
+    text: Line, vcol: int, tabstop: int, col: int = 0, start: int = 0
+) -> tuple[int, int]:
+    while start < vcol and col < len(text):
+        width = width_at(text[col], start, tabstop)
+        if start + width > vcol:
+            break
+        start += width
+        col += 1
+    return col, start
 
 
 def char_at_screen_col(text: Line, vcol: int, tabstop: int = 8) -> str | None:
     """The character that covers a screen column (vim's ins_copychar). None past the
     line end."""
-    start = col = 0
-    while start < vcol and col < len(text):
-        width = _width(text[col], start, tabstop)
-        if start + width > vcol:
-            return text[col]
-        start += width
-        col += 1
+    col, _ = screen_index(text, vcol, tabstop)
     return text[col] if col < len(text) else None
 
 
@@ -249,7 +257,7 @@ def column_for(text: Line, want: int, visual: bool = False, tabstop: int = 8) ->
         return max(len(text) - 1 + visual, 0)
     vcol = col = 0
     while vcol <= want and col < len(text):
-        vcol += _width(text[col], vcol, tabstop)
+        vcol += width_at(text[col], vcol, tabstop)
         col += 1
     if vcol > want or not visual:
         col -= 1

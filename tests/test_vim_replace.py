@@ -30,6 +30,7 @@ E_ACUTE = "e\u0301"
         ("abc", 0, 0, f"2r{UA}", f"{UA}{UA}c", (0, 1)),
         ("abc", 0, 1, f"r{FAMILY}", f"a{FAMILY}c", (0, 1)),
         (f"abc\nx{UA}z", 0, 1, "r<C-e>", f"a{UA}c\nx{UA}z", (0, 1)),
+        ("\tab\n0123456789", 0, 0, "3r<C-e>", "712\n0123456789", (0, 2)),
         (f"a{UA}b", 0, 0, "vlrX", "XXb", (0, 0)),
         # Ctrl+E and Ctrl+Y copy an accent made of two code points whole; vim copies the e
         (f"a{E_ACUTE}c\nxyz", 1, 1, "r<C-y>", f"a{E_ACUTE}c\nx{E_ACUTE}z", (1, 1)),
@@ -66,6 +67,27 @@ def test_r(
     assert cursor_of(editor) == Pos(*cursor)
     assert vim.mode is Mode.NORMAL
     assert vim.registers.read() == Register()
+
+
+@pytest.mark.parametrize(
+    ("text", "line", "keys", "expected", "col"),
+    [
+        ("日bcdef", 0, "3r<C-e>", "日bcdef", 0),
+        ("ébcdef", 0, "3r<C-y>", "ébcdef", 1),
+        ("a日cdef\nz", 0, "5r<C-e>", "z日cdef\nz", 2),
+        ("日\na日cdef", 1, "4r<C-y>", "日\n日日cdef", 1),
+        ("😀abcdef\n", 0, "5r<C-e>", "😀abcdef\n", 1),
+    ],
+)
+def test_copy_past_a_short_line(
+    editor: QPlainTextEdit, text: str, line: int, keys: str, expected: str, col: int
+) -> None:
+    start_vim(editor, text, line)
+    send(editor, keys)
+    assert text_of(editor) == expected
+    assert cursor_of(editor) == Pos(line, col)
+    send(editor, "u")
+    assert text_of(editor) == text
 
 
 def test_visual_r_with_a_carriage_return_keeps_the_selection(editor: QPlainTextEdit) -> None:
