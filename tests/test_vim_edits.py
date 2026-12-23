@@ -7,10 +7,11 @@ everything it runs, so the vim check ran each part on its own.
 
 import pytest
 import shiboken6
+from PySide6.QtCore import QSignalBlocker
 from PySide6.QtGui import QGuiApplication, QKeySequence, QTextCursor, QTextDocument
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QPlainTextDocumentLayout, QPlainTextEdit
-from qtkeys import cursor_of, send, start_vim, text_of
+from qtkeys import cursor_of, put_cursor, send, start_vim, text_of
 
 from side_vim import Mode, Register, RegisterStore, VimMode
 from side_vim.motions import Pos
@@ -227,6 +228,46 @@ def test_new_text_from_the_app_has_nothing_to_undo(editor: QPlainTextEdit) -> No
     send(editor, "x")
     send(editor, "u")
     assert text_of(editor) == "new text"
+
+
+def test_silent_reload_discards_vim_only_undo_step(editor: QPlainTextEdit) -> None:
+    start_vim(editor, "a")
+    send(editor, "xdd")
+    document = editor.document()
+    with QSignalBlocker(document):
+        editor.setPlainText("XY")
+        QTextCursor(document).insertText("Z")
+    send(editor, "u")
+    assert text_of(editor) == "XY"
+
+
+@pytest.mark.parametrize("prepare", ["", "xu", "rZu", "ix<Esc>u", "ggxu", "xuxu"])
+@pytest.mark.parametrize("keys", ["x", "rQ", "~", "iX<Esc>"])
+@pytest.mark.parametrize(("first", "last"), [(1, 2), (1, 1), (2, 1), (1, 3), (0, 1)])
+def test_shared_undo_matches_vim_9_1(
+    editor: QPlainTextEdit, prepare: str, keys: str, first: int, last: int
+) -> None:
+    text = "header\nabcdef\nghijkl\nmnopqr"
+    start_vim(editor, text, first, 3)
+    other = QPlainTextEdit()
+    other.setDocument(editor.document())
+    VimMode(other)
+    send(editor, prepare)
+    assert text_of(editor) == text
+    put_cursor(editor, Pos(first, 3))
+    send(editor, keys)
+    send(other, "u")
+    assert text_of(editor) == text
+    put_cursor(other, Pos(last, 0))
+    send(other, keys)
+    assert text_of(editor) != text
+    send(editor, "u")
+    assert text_of(editor) == text
+    assert cursor_of(editor) == Pos(last, 0)
+    send(editor, "x")
+    expected = text.splitlines()
+    expected[last] = expected[last][1:]
+    assert text_of(editor) == "\n".join(expected)
 
 
 def test_undo_in_a_long_document(editor: QPlainTextEdit) -> None:

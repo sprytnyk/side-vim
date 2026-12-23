@@ -3,10 +3,11 @@ editors, and the keyboard layout map. Cases marked "vim" were checked against vi
 (`vim -u NONE`)."""
 
 from collections.abc import Iterator
+from unittest.mock import Mock
 
 import pytest
 import shiboken6
-from PySide6.QtCore import QEvent, QKeyCombination, QObject, Qt
+from PySide6.QtCore import SIGNAL, QEvent, QKeyCombination, QObject, Qt
 from PySide6.QtGui import (
     QFocusEvent,
     QFont,
@@ -467,6 +468,60 @@ def test_ctrl_and_the_key_of_the_bracket_is_esc(editor: QPlainTextEdit) -> None:
 class Highlighter(QSyntaxHighlighter):
     def highlightBlock(self, text: str) -> None:  # noqa: N802
         pass
+
+
+def test_rehighlight_between_commands_preserves_undo_and_redo(editor: QPlainTextEdit) -> None:
+    vim = start_vim(editor, "pay teh")
+    highlighter = Highlighter(editor.document())
+    send(editor, "w3ix<Esc>")
+    highlighter.rehighlight()
+    send(editor, "u")
+    assert text_of(editor) == "pay teh"
+    assert cursor_of(editor) == Pos(0, 4)
+    highlighter.rehighlight()
+    send(editor, "<C-r>")
+    assert text_of(editor) == "pay xxxteh"
+    assert cursor_of(editor) == Pos(0, 4)
+    assert vim.mode is Mode.NORMAL
+
+
+@pytest.mark.parametrize("keys", ["i<Esc>", "iword<Esc>", "o<Esc>"])
+def test_first_insert_does_not_copy_the_document(
+    editor: QPlainTextEdit, monkeypatch: pytest.MonkeyPatch, keys: str
+) -> None:
+    vim = start_vim(editor, "abc\n" * 1000)
+    document = editor.document()
+    read = Mock(wraps=document.toRawText)
+    monkeypatch.setattr(document, "toRawText", read)
+    send(editor, keys)
+    read.assert_not_called()
+    assert vim.mode is Mode.NORMAL
+    send(editor, "u")
+    assert editor.toPlainText() == "abc\n" * 1000
+
+
+@pytest.mark.parametrize("keys", ["", "ix", "x", "ix<Esc>"])
+def test_destroying_editor_disconnects_shared_document(qapp: QApplication, keys: str) -> None:
+    document = QTextDocument()
+    document.setDocumentLayout(QPlainTextDocumentLayout(document))
+
+    def connections() -> tuple[int, int]:
+        return (
+            document.receivers(SIGNAL("contentsChange(int,int,int)")),
+            document.receivers(SIGNAL("undoCommandAdded()")),
+        )
+
+    initial = connections()
+    editor = QPlainTextEdit()
+    editor.setDocument(document)
+    bare = connections()
+    vim = start_vim(editor, "pay teh")
+    assert connections() == bare
+    send(editor, keys)
+    shiboken6.delete(editor)
+    assert not shiboken6.isValid(vim)
+    assert connections() == initial
+    document.setPlainText("new text")
 
 
 @pytest.mark.parametrize("shared", [True, False])

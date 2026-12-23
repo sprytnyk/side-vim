@@ -364,7 +364,7 @@ def test_undo_and_redo_walk_every_step(editor: QPlainTextEdit, seed: int) -> Non
             assert whole(text_of(editor)), (states[-1], keys)
         # one undo step per command that changed something; `Vp` putting back the
         # same text is a step too, as in vim
-        steps = len(vim._done)
+        steps = len(vim._history.done)
         assert steps - len(done) in (0, 1), (states[-1], keys)
         assert steps > len(done) or text_of(editor) == states[-1], (states[-1], keys)
         if steps > len(done):

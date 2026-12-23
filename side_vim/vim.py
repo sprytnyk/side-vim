@@ -77,6 +77,7 @@ from side_vim.registers import RegisterStore
 from side_vim.scroll import SCROLL_KEYS, scroll
 from side_vim.search import Pattern, search
 from side_vim.text import PARAGRAPH_SEPARATOR, Lines, split_clusters, utf16_len
+from side_vim.undo import UndoHistory, UndoStep
 from side_vim.unicode import switch_case
 
 VISUAL_MODES = frozenset({Mode.VISUAL, Mode.VISUAL_LINE})
@@ -102,26 +103,11 @@ _default_registers = RegisterStore()
 
 
 def takes_nothing(r: Range, no_lines: bool) -> bool:
-    """True if a delete or change over r has nothing to take: an empty part of a line,
-    or a text with no lines at all (see VimMode._no_lines). A line that x emptied is
-    still a line, and dd takes its line break."""
+    """An empty character range or a buffer with no lines has nothing to delete.
+
+    A line emptied by `x` still has a line break that `dd` can delete.
+    """
     return no_lines or (not r.linewise and r.start == r.end)
-
-
-type Version = tuple[QTextDocument, int]  # a document and its revision
-
-
-@dataclass
-class UndoStep:
-    """An undo step vim knows. cursor: where `u` puts the cursor (None: unknown).
-    no_lines: whether the text on the other side of the step has no lines. vim keeps
-    that with each step too, so `u` and Ctrl+R bring it back. in_qt: False for a step
-    Qt doesn't have, since the text stayed the same: dd on the only line, once x
-    emptied it, goes from one empty line to no lines."""
-
-    cursor: Pos | None
-    no_lines: bool
-    in_qt: bool = True
 
 
 @dataclass
@@ -131,14 +117,15 @@ class _Insert:
     count: int  # how many times the typed text goes in, like `3ix<Esc>`
     open_line: bool  # o and O open a new line for every repeat
     document: QTextDocument
-    origin: str  # the document's text before the session changed anything
+    size: int
+    origin: str | None
     saved: Pos | None  # where `u` puts the cursor back; None: where typing starts
     start: int = 0  # the Qt position where typing started
     before: bytes = b""  # the document as UTF-16 then
     levels: int = 0  # undo steps Qt added during the session
     merged_outside: bool = False  # Qt added the first change to the step before
     messy: bool = False  # the app undid or redid something during the session
-    no_lines: bool = False  # VimMode._no_lines when the session started
+    no_lines: bool = False
     edited: bool = False  # the text changed during the session, even if back as it was
 
 
@@ -208,19 +195,11 @@ class VimMode(QObject):
         self._attached = True
         self._insert = None
         # the screen column j and k aim for, valid while the cursor stays where we put it
-        self._want: tuple[int, int, Version] | None = None
+        self._want: tuple[int, int, tuple[QTextDocument, int]] | None = None
         self._block_on = False
         self._plain_width = editor.cursorWidth()
         self._plain_overwrite = editor.overwriteMode()
-        # The undo steps vim knows, newest last: Qt's steps from the top of the
-        # document's stack, and the few only vim has. Valid while _version() is still
-        # _synced.
-        self._done: list[UndoStep] = []
-        self._undone: list[UndoStep] = []
-        self._synced = self._version()
-        # vim's empty buffer: no lines at all, as in a new text or after dd deleted every
-        # line. Any edit gives it a line again, even one that leaves it empty.
-        self._no_lines = editor.document().isEmpty()
+        self._history = UndoHistory(self, editor.document())
         # set while vim edits, so the signals that fires don't count as the user's
         self._busy = False
         # Visual mode: the two ends of the selection, as positions Qt moves along when
@@ -321,6 +300,7 @@ class VimMode(QObject):
             return
         self.set_enabled(False)
         self._attached = False
+        self._history.clear()
         self._editor.removeEventFilter(self)
         self._editor.viewport().removeEventFilter(self)
         self._editor.cursorPositionChanged.disconnect(self._on_cursor_moved)
@@ -541,9 +521,7 @@ class VimMode(QObject):
         line = min(max(pos.line, 0), len(lines) - 1)
         self._go(lines, Pos(line, min(max(pos.col, 0), max(len(lines[line]) - 1, 0))))
 
-    def _version(self) -> Version:
-        """Which text the editor shows now. The revision alone can't tell: an app with
-        tabs swaps in another document, and its revision can be the same."""
+    def _version(self) -> tuple[QTextDocument, int]:
         document = self._editor.document()
         return document, document.revision()
 
@@ -821,8 +799,8 @@ class VimMode(QObject):
             edit.removeSelectedText()
         if every_line:
             if document.availableUndoSteps() == steps:
-                self._record(UndoStep(start, self._no_lines, in_qt=False))
-            self._no_lines = True
+                self._history.record(UndoStep(start, self._history.no_lines, in_qt=False))
+            self._history.no_lines = True
         lines = self._lines()
         if r.linewise:
             line = min(r.start.line, len(lines) - 1)
@@ -1135,93 +1113,27 @@ class VimMode(QObject):
     def _store(self, text: str, linewise: bool) -> None:
         self.registers.write(Register(text, linewise), clipboard=self.clipboard)
 
-    def _check_synced(self) -> None:
-        """Forget where `u` goes if the document changed without vim, since its undo
-        steps no longer match the ones vim knows."""
-        version = self._version()
-        if version != self._synced:
-            self._done.clear()
-            self._undone.clear()
-            self._synced = version
-            # like vim reading a file: an empty one has no lines
-            self._no_lines = self._editor.document().isEmpty()
-
     def _has_no_lines(self, lines: Lines) -> bool:
-        self._check_synced()
-        return self._no_lines and len(lines) == 1 and not lines[0]
-
-    def _record(self, step: UndoStep) -> None:
-        self._done.append(step)
-        self._undone.clear()
+        self._history.check(self._editor.document())
+        return self._history.no_lines and len(lines) == 1 and not lines[0]
 
     @contextmanager
     def _change(self, saved: Pos) -> Iterator[QTextCursor]:
-        """One Normal mode command's edits, as one undo step. saved: where `u` puts
-        the cursor back."""
-        document = self._editor.document()
-        self._check_synced()
-        no_lines = self._no_lines
-        step_added = False
-
-        def on_step() -> None:
-            nonlocal step_added
-            step_added = True
-
-        # the revision isn't enough: an edit that changes nothing (`dd` on an empty
-        # text) counts as a revision but adds no undo step
-        document.undoCommandAdded.connect(on_step)
-        edit = QTextCursor(document)
         self._busy = True
-        edit.beginEditBlock()
         try:
-            yield edit
+            with self._history.change(self._editor.document(), saved) as edit:
+                yield edit
         finally:
-            edit.endEditBlock()
             self._busy = False
-            document.undoCommandAdded.disconnect(on_step)
-        if step_added:
-            self._record(UndoStep(saved, no_lines))
-            self._no_lines = False
-        self._synced = self._version()
 
     def _undo_command(self, command: Command) -> None:
-        self._undo(command.count or 1, redo=command.name == "<C-r>")
-
-    def _undo(self, count: int, redo: bool) -> None:
-        document = self._editor.document()
-        self._check_synced()
-        source, target = (self._undone, self._done) if redo else (self._done, self._undone)
-        changed: list[tuple[int, int]] = []
-        saved: Pos | None = None
-
-        def on_change(position: int, removed: int, added: int) -> None:
-            changed.append((position, position + added))
-
-        for _ in range(count):
-            if source and not source[-1].in_qt:
-                step = source.pop()
-                saved = step.cursor
-                target.append(UndoStep(saved, self._no_lines, in_qt=False))
-                self._no_lines = step.no_lines
-                continue
-            if not (document.isRedoAvailable() if redo else document.isUndoAvailable()):
-                break
-            step = source.pop() if source else None
-            saved = step.cursor if step else None
-            target.append(UndoStep(saved, self._no_lines))
-            changed.clear()
-            document.contentsChange.connect(on_change)
-            self._busy = True
-            try:
-                if redo:
-                    document.redo()
-                else:
-                    document.undo()
-            finally:
-                self._busy = False
-                document.contentsChange.disconnect(on_change)
-            self._no_lines = step.no_lines if step else document.isEmpty()
-        self._synced = self._version()
+        self._busy = True
+        try:
+            saved, changed = self._history.apply(
+                self._editor.document(), command.count or 1, redo=command.name == "<C-r>"
+            )
+        finally:
+            self._busy = False
         lines = self._lines()
         if changed:
             first = self._from_qt(lines, min(start for start, _ in changed)).line
@@ -1264,19 +1176,20 @@ class VimMode(QObject):
 
     def _begin_insert(self, saved: Pos | None, count: int, open_line: bool) -> bool:
         """Start an insert session, before anything in it changes the text."""
-        self._check_synced()
         document = self._editor.document()
         if not self._set_mode(Mode.INSERT):
             if self._mode is Mode.INSERT:
                 self._set_mode(Mode.NORMAL)
             return False
+        self._history.check(document)
         self._insert = _Insert(
             count=count,
             open_line=open_line,
             document=document,
-            origin=document.toRawText(),
+            size=document.characterCount(),
+            origin=document.toRawText() if document.isUndoAvailable() else None,
             saved=saved,
-            no_lines=self._no_lines,
+            no_lines=self._history.no_lines,
         )
         document.undoCommandAdded.connect(self._on_undo_step)
         document.contentsChange.connect(self._on_insert_change)
@@ -1340,40 +1253,43 @@ class VimMode(QObject):
     def _drop_insert(self) -> None:
         """End a session without making it one undo step."""
         insert = self._insert
-        if insert is not None:
-            self._disconnect(insert)
-            self._done.clear()
-            self._undone.clear()
-            self._synced = self._version()
-            if insert.document is not self._editor.document():
-                self._no_lines = self._editor.document().isEmpty()
-            elif insert.edited:
-                self._no_lines = False
+        if insert is None:
+            return
+        self._disconnect(insert)
+        self._history.clear()
+        document = self._editor.document()
+        self._history.sync(document)
+        if insert.document is not document:
+            self._history.no_lines = document.isEmpty()
+        elif insert.edited:
+            self._history.no_lines = False
 
     def _end_insert(self, insert: _Insert) -> None:
         self._disconnect(insert)
         document = insert.document
-        final = document.toRawText()
-        changed = final != insert.origin
-        empty_step = insert.levels > 0 and not changed
-        needs_regroup = insert.levels > 1 or insert.merged_outside or empty_step
-        if insert.messy or (needs_regroup and not self._regroup(insert, final)):
-            self._done.clear()
-            self._undone.clear()
+        one_step = insert.levels == 1 and not insert.merged_outside
+        if insert.messy or not document.isUndoRedoEnabled():
+            changed = None
+        elif not insert.edited:
+            changed = False
+        elif one_step and document.characterCount() != insert.size:
+            changed = True
+        else:
+            changed = self._regroup(insert)
+        if changed is None:
+            self._history.clear()
         elif changed:
-            self._record(UndoStep(insert.saved, insert.no_lines))
-        if insert.edited and insert.no_lines and not changed:
+            self._history.record(UndoStep(insert.saved, insert.no_lines))
+        elif insert.edited and insert.no_lines:
             # typed and deleted again: Qt has no step, but vim's goes back to no lines
-            self._record(UndoStep(insert.saved, True, in_qt=False))
+            self._history.record(UndoStep(insert.saved, True, in_qt=False))
         if insert.edited:
-            self._no_lines = False
-        self._synced = self._version()
+            self._history.no_lines = False
+        self._history.sync(document)
 
-    def _regroup(self, insert: _Insert, final: str) -> bool:
-        """Make the session one undo step: undo its steps, then make its whole change
-        again in one edit block. False if the steps didn't lead back to where the
-        session started; then everything is put back as it was."""
+    def _regroup(self, insert: _Insert) -> bool | None:
         document = insert.document
+        final = document.toRawText()
         modified = document.isModified()
         position = self._editor.textCursor().position()
         steps = insert.levels + insert.merged_outside
@@ -1384,15 +1300,18 @@ class VimMode(QObject):
                 document.undo()
                 undone += 1
             now = document.toRawText()
-            if now != insert.origin and not insert.merged_outside:
+            origin = now if insert.origin is None else insert.origin
+            restored = now == origin and document.characterCount() == insert.size
+            if undone != steps or (not restored and not insert.merged_outside):
                 for _ in range(undone):
                     document.redo()
-                return False
-            if now != insert.origin:
+                return None
+            if now != origin:
                 # the step before took the session's first change: make it again alone
-                _replace(document, now, insert.origin)
-            if final != insert.origin:
-                _replace(document, insert.origin, final)
+                _replace(document, now, origin)
+            changed = final != origin
+            if changed:
+                _replace(document, origin, final)
             else:
                 document.clearUndoRedoStacks(QTextDocument.Stacks.RedoStack)
         finally:
@@ -1403,7 +1322,7 @@ class VimMode(QObject):
             cursor = self._editor.textCursor()
             cursor.setPosition(min(position, document.characterCount() - 1))
             self._editor.setTextCursor(cursor)
-        return True
+        return changed
 
     def _repeat(self, insert: _Insert) -> None:
         """Type the text again, count - 1 more times, like vim's `3ix<Esc>`."""
