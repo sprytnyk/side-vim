@@ -1,4 +1,4 @@
-"""VimMode: vim keys for a QPlainTextEdit. The only module that talks to the editor.
+"""VimMode: vim keys for a QPlainTextEdit.
 
 It sits on the editor as an event filter. In Normal mode it takes the keys, turns them
 into commands with the parser, and moves the cursor or edits the text. In Insert mode
@@ -23,48 +23,37 @@ session's steps are undone and its whole change is made again as one block. An a
 that watches textChanged sees the text change a few times then, ending as it was.
 """
 
-from collections.abc import Callable, Iterator, Sequence
-from contextlib import contextmanager, suppress
-from dataclasses import dataclass
-from typing import overload
+from collections.abc import Callable
+from contextlib import suppress
 
-from PySide6.QtCore import QCoreApplication, QEvent, QObject, Qt, QTimer, Signal
-from PySide6.QtGui import (
-    QFocusEvent,
-    QInputMethodEvent,
-    QKeyEvent,
-    QKeySequence,
-    QTextCursor,
-    QTextDocument,
-)
+from PySide6.QtCore import QCoreApplication, QEvent, QObject, QTimer, Signal
+from PySide6.QtGui import QFocusEvent, QInputMethodEvent, QKeyEvent, QKeySequence, QTextCursor
 from PySide6.QtWidgets import QApplication, QPlainTextEdit
 
-from side_vim.caret import Caret, char_width
-from side_vim.edits import Register, copy_with_cursor, join_parts, undo_cursor, visual_start
+from side_vim._cursor import DRAWS_CURSOR as DRAWS_CURSOR
+from side_vim._cursor import VISUAL_MODES, Cursor
+from side_vim._document import KEEP_ANCHOR as KEEP_ANCHOR
+from side_vim._document import CommandTarget, DocumentLines
+from side_vim._editing import MAX_REPEAT_CHARS as MAX_REPEAT_CHARS
+from side_vim._editing import Edits, can_repeat, takes_nothing
+from side_vim._insert import InsertSession
+from side_vim.edits import Register, visual_start
 from side_vim.focus import KEEPS_KEYS
 from side_vim.keys import ESC, key_token, map_layout
 from side_vim.layouts import UKRAINIAN
 from side_vim.mode import Mode
 from side_vim.motions import (
-    BLANKS,
     Pos,
     Range,
     column_for,
     first_non_blank,
-    line_range,
-    move,
-    operator_range,
     range_text,
     screen_col,
     visual_range,
 )
 from side_vim.parser import (
-    ABOVE,
-    BELOW,
     CTRL_KEYS,
     INSERT_COMMANDS,
-    LINE,
-    LINE_BREAK,
     OPERATORS,
     REPLACE,
     SPELL,
@@ -75,15 +64,8 @@ from side_vim.parser import (
 )
 from side_vim.registers import RegisterStore
 from side_vim.scroll import SCROLL_KEYS, scroll
-from side_vim.search import Pattern, search
-from side_vim.text import PARAGRAPH_SEPARATOR, Lines, split_clusters, utf16_len
-from side_vim.undo import UndoHistory, UndoStep
-from side_vim.unicode import switch_case
-
-VISUAL_MODES = frozenset({Mode.VISUAL, Mode.VISUAL_LINE})
-
-KEEP_ANCHOR = QTextCursor.MoveMode.KeepAnchor
-MAX_REPEAT_CHARS = 1_000_000
+from side_vim.text import PARAGRAPH_SEPARATOR, split_clusters
+from side_vim.undo import UndoHistory
 
 # Qt's own keys that change the text, like Ctrl+V. Outside Insert mode they do nothing,
 # so only vim's commands edit there.
@@ -96,80 +78,9 @@ QT_EDIT_KEYS = (
     QKeySequence.StandardKey.DeleteCompleteLine,
 )
 
-# The editor draws its cursor only if one of these is on.
-DRAWS_CURSOR = Qt.TextInteractionFlag.TextEditable | Qt.TextInteractionFlag.TextSelectableByKeyboard
-
-
 _default_registers = RegisterStore()
 
-
-def can_repeat(text: str, count: int) -> bool:
-    return count == 1 or count * len(text) <= MAX_REPEAT_CHARS
-
-
-def takes_nothing(r: Range, no_lines: bool) -> bool:
-    """An empty character range or a buffer with no lines has nothing to delete.
-
-    A line emptied by `x` still has a line break that `dd` can delete.
-    """
-    return no_lines or (not r.linewise and r.start == r.end)
-
-
-class _CommandTarget:
-    def __init__(self, editor: QPlainTextEdit, r: Range | None = None) -> None:
-        self.document = editor.document()
-        if r is None:
-            first = last = editor.textCursor().block()
-        else:
-            first = self.document.findBlockByNumber(r.start.line)
-            last = self.document.findBlockByNumber(r.end.line)
-        self._lines = QTextCursor(first)
-        self._lines.setPosition(last.position() + last.length() - 1, KEEP_ANCHOR)
-        self._before = self._state()
-
-    def _state(self) -> tuple[int, int, int, int, int, str]:
-        cursor = self._lines
-        return (
-            self.document.characterCount(),
-            cursor.anchor(),
-            cursor.position(),
-            cursor.blockNumber(),
-            cursor.block().revision(),
-            cursor.selectedText(),
-        )
-
-    def unchanged(self, editor: QPlainTextEdit) -> bool:
-        return editor.document() is self.document and self._state() == self._before
-
-
-@dataclass
-class _Insert:
-    """An insert session, from `i` (or `o`, `cw`, ...) to Esc."""
-
-    count: int  # how many times the typed text goes in, like `3ix<Esc>`
-    open_line: bool  # o and O open a new line for every repeat
-    document: QTextDocument
-    size: int
-    origin: str | None
-    saved: Pos | None  # where `u` puts the cursor back; None: where typing starts
-    start: int = 0  # the Qt position where typing started
-    before: bytes = b""  # the document as UTF-16 then
-    levels: int = 0  # undo steps Qt added during the session
-    merged_outside: bool = False  # Qt added the first change to the step before
-    messy: bool = False  # the app undid or redid something during the session
-    no_lines: bool = False
-    edited: bool = False  # the text changed during the session, even if back as it was
-
-
-class _Selection:
-    def __init__(self, document: QTextDocument, anchor: int, end: int) -> None:
-        self.anchor = QTextCursor(document)
-        self.anchor.setPosition(anchor)
-        self.end = QTextCursor(document)
-        self.end.setPosition(end)
-
-    def swap(self) -> None:
-        self.anchor, self.end = self.end, self.anchor
+type _Handlers = dict[str, Callable[[Command], None]]
 
 
 class VimMode(QObject):
@@ -202,9 +113,8 @@ class VimMode(QObject):
 
     # When a window closes, Python may clear this object while Qt still sends its
     # editor's last events. These defaults make the filter let them all through.
-    _enabled = False
-    _busy = False
-    _insert: _Insert | None = None
+    _attached = False
+    _insert: InsertSession | None = None
 
     def __init__(self, editor: QPlainTextEdit, *, registers: RegisterStore | None = None) -> None:
         super().__init__(editor)
@@ -216,31 +126,17 @@ class VimMode(QObject):
         self.window_hook: Callable[[str], None] | None = None
         self.spell_hook: Callable[[str, int | None], None] | None = None
         self.layout_map: dict[str, str] | None = UKRAINIAN
-        self._search: tuple[Pattern, bool] | None = None
         # what Ctrl+D and Ctrl+U scroll, once a count set it (vim's 'scroll')
         self._scroll_amount: int | None = None
         self._editor = editor
         self._parser = Parser()
         self._pending = ""
-        self._mode = Mode.NORMAL
-        self._enabled = True
         self._attached = True
-        self._insert = None
-        # the screen column j and k aim for, valid while the cursor stays where we put it
-        self._want: tuple[int, int, tuple[QTextDocument, int]] | None = None
-        self._block_on = False
-        self._plain_width = editor.cursorWidth()
-        self._plain_overwrite = editor.overwriteMode()
-        self._history = UndoHistory(self, editor.document())
-        # set while vim edits, so the signals that fires don't count as the user's
-        self._busy = False
-        # Visual mode: the two ends of the selection, as positions Qt moves along when
-        # the text changes. None outside Visual mode.
-        self._visual: _Selection | None = None
         self._mouse_down = False
-        self._caret = Caret(editor)
-        # the editor's interaction flags while Visual mode has turned DRAWS_CURSOR off
-        self._saved_flags: Qt.TextInteractionFlag | None = None
+        self._history = UndoHistory(self, editor.document())
+        self._cursor = Cursor(editor)
+        self._caret = self._cursor.caret
+        self._edits = Edits(self._cursor, self._history)
         editor.installEventFilter(self)
         editor.viewport().installEventFilter(self)
         editor.cursorPositionChanged.connect(self._on_cursor_moved)
@@ -249,15 +145,13 @@ class VimMode(QObject):
         self._on_cursor_moved()
         self._normal_handlers, self._visual_handlers = self._handlers()
 
-    def _handlers(
-        self,
-    ) -> tuple[dict[str, Callable[[Command], None]], dict[str, Callable[[Command], None]]]:
+    def _handlers(self) -> tuple[_Handlers, _Handlers]:
         """What runs each command, in Normal mode and in Visual mode. They cover every
         name in the parser's tables, and the tests check that."""
-        both: dict[str, Callable[[Command], None]] = {
-            "move": self._move,
-            "n": self._search_next,
-            "N": self._search_next,
+        both: _Handlers = {
+            "move": self._cursor.move,
+            "n": self._cursor.search_next,
+            "N": self._cursor.search_next,
             "/": self._open_search,
             "?": self._open_search,
             "v": self._switch_visual,
@@ -270,17 +164,17 @@ class VimMode(QObject):
             ":": self._open_command,
             "p": self._paste,
             "P": self._paste,
-            "J": self._join,
-            "u": self._undo_command,
-            "<C-r>": self._undo_command,
-            REPLACE: self._replace,
-            "~": self._switch_case,
+            "J": self._edits.join,
+            "u": self._edits.undo,
+            "<C-r>": self._edits.undo,
+            REPLACE: self._edits.replace,
+            "~": self._edits.switch_case,
             WINDOW: self._window,
         }
         normal |= dict.fromkeys(SPELL, self._spell)
         visual = both | {
             "p": self._visual_paste,
-            "o": self._swap_ends,
+            "o": self._cursor.swap_ends,
             REPLACE: self._change_each_char,
             "~": self._change_each_char,
         }
@@ -288,11 +182,11 @@ class VimMode(QObject):
 
     @property
     def mode(self) -> Mode:
-        return self._mode
+        return self._cursor.mode
 
     @property
     def enabled(self) -> bool:
-        return self._enabled
+        return self._attached and self._cursor.enabled
 
     def set_search(self, text: str, forward: bool = True) -> None:
         """Search for plain text, like typing it after `/` (forward) or `?` in vim and
@@ -300,15 +194,15 @@ class VimMode(QObject):
         looks for the text the same way, and N the other way."""
         text = text.replace("\r\n", "\n").replace(PARAGRAPH_SEPARATOR, "\n")
         pattern = tuple(split_clusters(part) for part in text.split("\n"))
-        self._search = (pattern, forward) if text else None
-        if self._enabled and self._mode is not Mode.INSERT:
-            self._search_next(Command("n"))
+        self._cursor.search = (pattern, forward) if text else None
+        if self.enabled and self.mode is not Mode.INSERT:
+            self._cursor.search_next(Command("n"))
 
     def normal(self) -> None:
         """Go to Normal mode as Esc does: what was typed since `i` is one undo step,
         and Visual mode drops its selection. For an app that takes the user back to
         the text, from its search bar say."""
-        if self._enabled:
+        if self.enabled:
             self._escape()
 
     def set_enabled(self, enabled: bool) -> None:
@@ -316,15 +210,14 @@ class VimMode(QObject):
         if not self._attached:
             return
         self._drop_insert()
-        self._drop_visual()
-        self._parser.reset()
-        self._emit_pending()
-        self._enabled = enabled
+        self._cursor.drop_visual()
+        self._clear_pending()
+        self._cursor.enabled = enabled
         if enabled:
             self._set_mode(Mode.NORMAL)
             self._on_cursor_moved()
         else:
-            self._update_cursor()
+            self._cursor.update()
 
     def detach(self) -> None:
         """Take vim off the editor for good."""
@@ -339,13 +232,13 @@ class VimMode(QObject):
         self._editor.selectionChanged.disconnect(self._on_cursor_moved)
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:
-        if not self._enabled:
+        if not self.enabled:
             return False
         kind = event.type()
         if watched is not self._editor:
             if kind in (QEvent.Type.MouseButtonPress, QEvent.Type.MouseButtonDblClick):
                 # a click forgets the column j and k aim for, even on the same spot
-                self._want = None
+                self._cursor.forget_column()
                 self._mouse_down = True
             elif kind == QEvent.Type.MouseButtonRelease:
                 self._mouse_down = False
@@ -366,7 +259,7 @@ class VimMode(QObject):
             assert isinstance(event, QKeyEvent)
             return self._key_press(event)
         if kind == QEvent.Type.InputMethod:
-            if self._mode is Mode.INSERT:
+            if self.mode is Mode.INSERT:
                 return False
             # Outside Insert mode an input method's text never goes in: it's keys. On
             # Linux, letters typed on a layout like Ukrainian often come this way.
@@ -374,12 +267,11 @@ class VimMode(QObject):
             self._input_keys(event.commitString())
             return True
         if kind == QEvent.Type.ReadOnlyChange:
-            if self._saved_flags is not None:
-                # the app's setReadOnly: its flags are the ones to put back after Visual
-                self._saved_flags = None
-            if self._mode is Mode.INSERT and self._read_only():
+            # the app's setReadOnly: its flags are the ones to put back after Visual
+            self._cursor.saved_flags = None
+            if self.mode is Mode.INSERT and self._cursor.read_only():
                 self._leave_insert()
-            self._update_cursor()
+            self._cursor.update()
         if kind in (QEvent.Type.FocusIn, QEvent.Type.FocusOut):
             self._caret.restart_blink()
         if kind == QEvent.Type.FocusOut:
@@ -387,11 +279,10 @@ class VimMode(QObject):
             if event.reason() not in KEEPS_KEYS:
                 # another widget has the focus now. Like a click in another window in
                 # vim, that drops the pending keys.
-                self._parser.reset()
-                self._emit_pending()
+                self._clear_pending()
         if kind == QEvent.Type.FontChange:
             # the editor lays out the text again first
-            QTimer.singleShot(0, self, self._update_cursor)
+            QTimer.singleShot(0, self, self._cursor.update)
         return False
 
     def _token(self, event: QKeyEvent) -> str | None:
@@ -403,28 +294,21 @@ class VimMode(QObject):
         Insert mode only Ctrl+х maps, to Esc, since it's the key of Ctrl+[. r's
         character is text, so only Ctrl keys map then, for Ctrl+V and Ctrl+K."""
         mapped = map_layout(token, self.layout_map)
-        if self._mode is Mode.INSERT:
+        if self.mode is Mode.INSERT:
             return ESC if mapped == ESC else token
         if self._parser.wants_text and not token.startswith("<C-"):
             return token
         return mapped
 
-    def _read_only(self) -> bool:
-        """The app made the editor read-only (Visual mode's own change doesn't count)."""
-        flags = self._saved_flags
-        if flags is None:
-            flags = self._editor.textInteractionFlags()
-        return not flags & Qt.TextInteractionFlag.TextEditable
-
     def _takes(self, token: str | None) -> bool:
         """True if vim handles this key now, instead of the editor or the app."""
         if token is None:
             return False
-        if self._mode is Mode.INSERT:
+        if self.mode is Mode.INSERT:
             return token == ESC
         if token == ESC:
             # Esc with nothing pending goes on to the app, to close a dialog say
-            return bool(self._parser.pending) or self._mode in VISUAL_MODES
+            return bool(self._parser.pending) or self.mode in VISUAL_MODES
         if token.startswith("<C-"):
             return token in CTRL_KEYS or self._parser.wants_any_key
         # every other key is vim's, so Normal mode never types text
@@ -440,7 +324,7 @@ class VimMode(QObject):
     def _blocks(self, event: QKeyEvent) -> bool:
         """True for a key of Qt's that would change the text outside Insert mode. Vim's
         keys come first: on Linux, Ctrl+U deletes a line in Qt but scrolls in vim."""
-        return self._mode is not Mode.INSERT and any(event.matches(key) for key in QT_EDIT_KEYS)
+        return self.mode is not Mode.INSERT and any(event.matches(key) for key in QT_EDIT_KEYS)
 
     def _key_press(self, event: QKeyEvent) -> bool:
         token = self._token(event)
@@ -456,13 +340,13 @@ class VimMode(QObject):
         return True
 
     def _feed(self, token: str) -> bool:
-        command = self._parser.feed(token, visual=self._mode in VISUAL_MODES)
+        command = self._parser.feed(token, visual=self.mode in VISUAL_MODES)
         if command is None:
             self._emit_pending()
             return False
         if self._pending:
-            mode = self._mode
-            target = _CommandTarget(self._editor)
+            mode = self.mode
+            target = CommandTarget(self._editor)
             self._emit_pending()
             if not self._can_continue(mode, target):
                 return False
@@ -476,7 +360,7 @@ class VimMode(QObject):
         them starts Insert mode (like `i`), the rest is typed."""
         chars = split_clusters(text)
         for i, ch in enumerate(chars):
-            if self._mode is Mode.INSERT:
+            if self.mode is Mode.INSERT:
                 cursor = self._editor.textCursor()
                 cursor.insertText("".join(chars[i:]))
                 self._editor.setTextCursor(cursor)
@@ -490,17 +374,16 @@ class VimMode(QObject):
                 return
 
     def _escape(self) -> None:
-        if self._mode is Mode.INSERT:
+        if self.mode is Mode.INSERT:
             self._leave_insert()
             return
-        self._parser.reset()
-        self._emit_pending()
-        if self._mode in VISUAL_MODES:
+        self._clear_pending()
+        if self.mode in VISUAL_MODES:
             self._leave_visual()
 
     def _run(self, command: Command) -> None:
-        visual = self._mode in VISUAL_MODES
-        if changes_text(command, visual) and self._read_only():
+        visual = self.mode in VISUAL_MODES
+        if changes_text(command, visual) and self._cursor.read_only():
             return
         handlers = self._visual_handlers if visual else self._normal_handlers
         handlers[command.name](command)
@@ -520,94 +403,6 @@ class VimMode(QObject):
     def _spell(self, command: Command) -> None:
         if self.spell_hook is not None:
             self.spell_hook(command.name, command.count)
-
-    def _lines(self) -> Lines:
-        """The text as it is now. Make a new one after changing the text."""
-        return Lines(_Blocks(self._editor.document()))
-
-    def _to_qt(self, lines: Lines, pos: Pos) -> int:
-        """Like Lines.to_qt, but the document knows where each line starts."""
-        start = self._editor.document().findBlockByNumber(pos.line).position()
-        return start + lines.offset(pos)
-
-    def _from_qt(self, lines: Lines, position: int) -> Pos:
-        """A Qt position in the editor's document as vim's line and column."""
-        return _from_qt(self._editor.document(), lines, position)
-
-    def _position(self) -> int:
-        """vim's cursor as a Qt position. In Visual mode it's one end of the selection,
-        not always where the editor's cursor is."""
-        if self._visual is not None:
-            return self._visual.end.position()
-        return self._editor.textCursor().position()
-
-    def _pos(self, lines: Lines) -> Pos:
-        return self._from_qt(lines, self._position())
-
-    def _go(self, lines: Lines, pos: Pos) -> None:
-        if self._visual is not None:
-            self._visual.end.setPosition(self._to_qt(lines, pos))
-            self._show_visual()
-            return
-        cursor = self._editor.textCursor()
-        cursor.setPosition(self._to_qt(lines, pos))
-        self._editor.setTextCursor(cursor)
-        self._update_cursor()
-
-    def _put(self, lines: Lines, pos: Pos) -> None:
-        """Go to pos, kept on a character of a line that exists, as Normal mode wants."""
-        line = min(max(pos.line, 0), len(lines) - 1)
-        self._go(lines, Pos(line, min(max(pos.col, 0), max(len(lines[line]) - 1, 0))))
-
-    def _version(self) -> tuple[QTextDocument, int]:
-        document = self._editor.document()
-        return document, document.revision()
-
-    def _tabstop(self) -> int:
-        """The editor's tab width in spaces."""
-        space = self._editor.fontMetrics().horizontalAdvance(" ")
-        if space <= 0:
-            return 8
-        return max(1, round(self._editor.tabStopDistance() / space))
-
-    def _wanted(self) -> int | None:
-        """The screen column j and k aim for, if the cursor is still where vim put it."""
-        if self._want is None:
-            return None
-        column, position, version = self._want
-        if position == self._position() and version == self._version():
-            return column
-        return None
-
-    def _move(self, command: Command) -> None:
-        assert command.motion is not None
-        lines = self._lines()
-        moved = move(
-            lines,
-            self._pos(lines),
-            command.motion,
-            command.count,
-            want=self._wanted(),
-            visual=self._mode in VISUAL_MODES,
-            tabstop=self._tabstop(),
-        )
-        if moved is None:
-            return
-        self._go(lines, moved.pos)
-        self._want = moved.want, self._position(), self._version()
-
-    def _search_next(self, command: Command) -> None:
-        if self._search is None:
-            return
-        pattern, forward = self._search
-        lines = self._lines()
-        found = search(
-            lines, self._pos(lines), pattern, forward == (command.name == "n"), command.count
-        )
-        if found is None:
-            return
-        self._go(lines, found)
-        self._want = None
 
     def _view(self) -> tuple[int, int, int]:
         """The first line on the screen, how many lines fit on it, and the highest
@@ -649,8 +444,8 @@ class VimMode(QObject):
         self._editor.verticalScrollBar().setValue(block.firstLineNumber())
 
     def _scroll(self, command: Command) -> None:
-        lines = self._lines()
-        pos = self._pos(lines)
+        lines = self._cursor.lines()
+        pos = self._cursor.pos(lines)
         top, height, max_top = self._view()
         scrolled = scroll(
             command.name,
@@ -665,136 +460,97 @@ class VimMode(QObject):
         if scrolled is None:
             return
         self._scroll_amount = scrolled.amount
-        want = self._wanted()
+        want = self._cursor.wanted()
         self._scroll_to(scrolled.top)
         # keep the cursor on a line that's fully on the screen, like vim
         first, last, _ = self._visible()
         line = min(max(scrolled.line, first), last)
-        visual = self._mode in VISUAL_MODES
+        visual = self.mode in VISUAL_MODES
         text = lines[line]
         if not scrolled.keep_column:
-            self._go(lines, Pos(line, first_non_blank(text)))
-            self._want = None
+            self._cursor.go(lines, Pos(line, first_non_blank(text)))
+            self._cursor.forget_column()
         elif line != pos.line:
+            tabstop = self._cursor.tabstop()
             if want is None:
-                want = screen_col(lines[pos.line], pos.col, self._tabstop())
-            col = column_for(text, want, visual, self._tabstop())
-            self._go(lines, Pos(line, col))
-            self._want = want, self._position(), self._version()
+                want = screen_col(lines[pos.line], pos.col, tabstop)
+            col = column_for(text, want, visual, tabstop)
+            self._cursor.go(lines, Pos(line, col))
+            self._cursor.remember_column(want)
 
     def _on_cursor_moved(self) -> None:
         """Outside Insert mode, keep the cursor on a character, never after the last
         one, and never inside one (an app or Qt's flag bug can put it there)."""
-        if not self._enabled or self._busy or self._mode is Mode.INSERT:
+        if not self.enabled or self._cursor.busy or self.mode is Mode.INSERT:
             return
         cursor = self._editor.textCursor()
         if cursor.isNull():
             # With a selection, Qt's setPlainText signals a move while it has no
             # cursor yet. It signals again once it has one.
             return
-        if self._mode in VISUAL_MODES:
+        if self.mode in VISUAL_MODES:
             self._visual_cursor_moved(cursor)
             return
         if cursor.hasSelection():
             if self._mouse_down:
                 self._adopt_selection(cursor)
             else:
-                self._update_cursor()
+                self._cursor.update()
             return
-        lines = self._lines()
-        pos = self._from_qt(lines, cursor.position())
+        lines = self._cursor.lines()
+        pos = lines.from_qt(cursor.position())
         fixed = Pos(pos.line, min(pos.col, max(len(lines[pos.line]) - 1, 0)))
-        if self._to_qt(lines, fixed) != cursor.position():
-            self._go(lines, fixed)
+        if lines.to_qt(fixed) != cursor.position():
+            self._cursor.go(lines, fixed)
         else:
-            self._update_cursor()
+            self._cursor.update()
 
-    def _update_cursor(self) -> None:
-        """A block cursor in Normal mode, the editor's own cursor in Insert mode. In
-        Visual mode the editor's cursor is hidden and the Caret draws vim's.
+    def _switch_visual(self, command: Command) -> None:
+        mode = Mode.VISUAL if command.name == "v" else Mode.VISUAL_LINE
+        if mode is self.mode:
+            self._leave_visual()
+            return
+        self._cursor.start_visual()
+        if self._set_mode(mode):
+            self._cursor.show_visual()
 
-        Qt draws a wide cursor by inverting what's under it, so a dim character, like a
-        comment, stays dim on the block. In overwrite mode Qt draws the character in
-        the background colour on the block, as vim does, so overwrite mode is on
-        outside Insert mode. Typing doesn't change, since vim takes the keys there."""
-        visual = self._enabled and self._mode in VISUAL_MODES and self._visual is not None
-        if self._enabled and self._mode is not Mode.INSERT:
-            if not self._block_on:
-                self._plain_width = self._editor.cursorWidth()
-                self._plain_overwrite = self._editor.overwriteMode()
-                self._block_on = True
-            width = 0 if visual else char_width(self._editor, self._position())
-            self._set_cursor(width, overwrite=True)
-        elif self._block_on:
-            self._block_on = False
-            self._set_cursor(self._plain_width, self._plain_overwrite)
-        self._hide_editor_cursor(visual)
-        # a read-only editor draws no cursor of its own
-        no_cursor = not self._editor.textInteractionFlags() & DRAWS_CURSOR
-        normal = self._enabled and self._mode is Mode.NORMAL and no_cursor
-        self._caret.show_at(self._position() if visual or normal else None)
+    def _adopt_selection(self, cursor: QTextCursor) -> None:
+        self._cursor.adopt_selection(cursor)
+        self._set_mode(Mode.VISUAL)
 
-    def _set_cursor(self, width: int, overwrite: bool) -> None:
-        """Qt repaints only the cursor's new area when its width changes, and nothing
-        when overwrite mode changes, so the block turning into Insert mode's line left
-        the rest of the block on screen. Both areas are repainted here; the old one is
-        read first, since overwrite mode makes it wider."""
-        editor = self._editor
-        if (editor.cursorWidth(), editor.overwriteMode()) != (width, overwrite):
-            editor.viewport().update(editor.cursorRect())
-            editor.setOverwriteMode(overwrite)
-            editor.setCursorWidth(width)
-            editor.viewport().update(editor.cursorRect())
-
-    def _hide_editor_cursor(self, hide: bool) -> None:
-        """Width 0 doesn't hide the editor's cursor everywhere: on a screen scaled by a
-        fraction (125%, 150%) Qt still draws a thin blinking line. So in Visual mode the
-        editor stops taking keys to edit (vim takes them anyway), and then Qt draws no
-        cursor. Meanwhile isReadOnly() is True. If the app changes the flags meanwhile
-        (setReadOnly, or other flags), its change stays."""
-        flags = self._editor.textInteractionFlags()
-        if hide:
-            if self._saved_flags is None and flags & DRAWS_CURSOR:
-                self._saved_flags = flags
-                self._editor.setTextInteractionFlags(flags & ~DRAWS_CURSOR)
-        elif self._saved_flags is not None:
-            if flags == self._saved_flags & ~DRAWS_CURSOR:
-                self._editor.setTextInteractionFlags(self._saved_flags)
-            self._saved_flags = None
-
-    def _motion_range(self, command: Command) -> tuple[Lines, Range, Pos] | None:
-        assert command.motion is not None
-        name = command.name
-        lines = self._lines()
-        pos = self._pos(lines)
-        if command.motion == LINE:
-            r = line_range(lines, pos, command.count)
-            if r is None:
-                return None
-            # dd and cc go to the first non-blank of the last line first; vim's undo
-            # remembers whichever of the two comes first
-            end = Pos(r.end.line, first_non_blank(lines[r.end.line]))
-            start = pos if name == "y" else min(pos, end)
+    def _visual_cursor_moved(self, cursor: QTextCursor) -> None:
+        """The editor's cursor moved in Visual mode, and not by vim: a click, a drag, or
+        the app. Text changes move both ends along, which shows nothing new."""
+        if not self._mouse_down and self._cursor.matches_selection(cursor):
+            self._cursor.update()
+        elif cursor.hasSelection():
+            self._adopt_selection(cursor)
         else:
-            moved = move(
-                lines,
-                pos,
-                command.motion,
-                command.count,
-                want=self._wanted(),
-                op=name,
-                tabstop=self._tabstop(),
-            )
-            if moved is None:
-                return None
-            r = operator_range(lines, pos, moved, name)
-            start = min(pos, moved.pos)
+            # a click, or the app put the cursor somewhere: back to Normal mode there
+            self._cursor.drop_visual()
+            self._set_mode(Mode.NORMAL)
+            self._on_cursor_moved()
+
+    def _leave_visual(
+        self, command: Command | None = None
+    ) -> tuple[DocumentLines, Range, Pos] | None:
+        lines = self._cursor.lines()
+        anchor, end = self._cursor.selection(lines)
+        linewise = self.mode is Mode.VISUAL_LINE
+        r = visual_range(lines, anchor, end, linewise)
+        start = visual_start(anchor, end, linewise)
+        target = CommandTarget(self._editor, r if command else None)
+        self._cursor.drop_visual()
+        if not self._set_mode(Mode.NORMAL, target, end) or command is None:
+            return None
+        if changes_text(command, visual=True) and self._cursor.read_only():
+            return None
         return lines, r, start
 
     def _operate(self, command: Command) -> None:
         name = command.name
-        visual = self._mode in VISUAL_MODES
-        target = self._leave_visual(command) if visual else self._motion_range(command)
+        visual = self.mode in VISUAL_MODES
+        target = self._leave_visual(command) if visual else self._edits.motion_range(command)
         if target is None:
             return
         lines, r, start = target
@@ -804,240 +560,21 @@ class VimMode(QObject):
         elif name == "y":
             if not self._store(lines, r, yank=True):
                 return
-            self._put(lines, start)
-            self._want = None  # j and k aim for the cursor's column again
+            self._cursor.put(lines, start)
+            self._cursor.forget_column()  # j and k aim for the cursor's column again
         elif name == "d":
             if empty and visual:
-                self._put(lines, start)
+                self._cursor.put(lines, start)
             elif not empty and self._store(lines, r):
-                self._delete(lines, r, start)
-
-    def _span(self, lines: Lines, r: Range) -> tuple[int, int]:
-        if not r.linewise:
-            return self._to_qt(lines, r.start), self._to_qt(lines, r.end)
-        document = self._editor.document()
-        first = document.findBlockByNumber(r.start.line)
-        last = document.findBlockByNumber(r.end.line)
-        return first.position(), last.position() + last.length() - 1
-
-    def _delete(self, lines: Lines, r: Range, start: Pos) -> None:
-        begin, end = self._span(lines, r)
-        if r.linewise:
-            if r.end.line < len(lines) - 1:
-                end += 1
-            else:
-                begin = max(begin - 1, 0)
-        every_line = r.linewise and r.start.line == 0 and r.end.line == len(lines) - 1
-        document = self._editor.document()
-        steps = document.availableUndoSteps()
-        with self._change(start) as edit:
-            edit.setPosition(begin)
-            edit.setPosition(end, KEEP_ANCHOR)
-            edit.removeSelectedText()
-        if every_line:
-            if document.availableUndoSteps() == steps:
-                self._history.record(UndoStep(start, self._history.no_lines, in_qt=False))
-            self._history.no_lines = True
-        lines = self._lines()
-        if r.linewise:
-            line = min(r.start.line, len(lines) - 1)
-            self._put(lines, Pos(line, first_non_blank(lines[line])))
-        else:
-            self._put(lines, r.start)
-
-    def _change_text(self, lines: Lines, r: Range, start: Pos, empty: bool) -> None:
-        """c: delete the range and type in its place. Whole lines leave one empty line
-        (no autoindent). The delete and the typing are one undo step."""
-        document = self._editor.document()
-        if r.linewise and r.end.line > r.start.line:
-            # vim deletes the lines below the first one with the cursor a line down, so
-            # that's where its undo puts it back
-            start = Pos(start.line + 1, start.col)
-        change = None if empty else (lines, r)
-        if not self._begin_insert(start, count=1, open_line=False, change=change):
-            return
-        begin, end = self._span(lines, r)
-        if not empty and end > begin:
-            edit = QTextCursor(document)
-            edit.beginEditBlock()
-            edit.setPosition(begin)
-            edit.setPosition(end, KEEP_ANCHOR)
-            edit.removeSelectedText()
-            edit.endEditBlock()
-        cursor = self._editor.textCursor()
-        cursor.setPosition(begin)
-        self._typing_starts(cursor)
-
-    def _replace(self, command: Command) -> None:
-        """r: count characters from the cursor become the character typed, and the
-        cursor goes to the last one. A line break takes their place only once. With
-        fewer characters left on the line, nothing happens. Otherwise it's an undo step,
-        as in vim, even if the text stays the same."""
-        char = command.key
-        assert char is not None
-        count = command.count or 1
-        lines = self._lines()
-        pos = self._pos(lines)
-        # Qt turns a carriage return into a line break, so it can't go in
-        if pos.col + count > len(lines[pos.line]) or char == "\r":
-            return
-        if char == LINE_BREAK:
-            new = "\n"
-            cursor = Pos(pos.line + 1, 0)
-        elif char in (BELOW, ABOVE):
-            line = pos.line + (1 if char == BELOW else -1)
-            other = lines[line] if 0 <= line < len(lines) else ()
-            copied, col = copy_with_cursor(lines[pos.line], pos.col, count, other, self._tabstop())
-            new = "".join(copied)
-            cursor = Pos(pos.line, col)
-        else:
-            new = char * count
-            cursor = Pos(pos.line, pos.col + count - 1)
-        with self._change(pos) as edit:
-            edit.setPosition(self._to_qt(lines, pos))
-            edit.setPosition(self._to_qt(lines, Pos(pos.line, pos.col + count)), KEEP_ANCHOR)
-            edit.insertText(new)
-        self._put(self._lines(), cursor)
-
-    def _switch_case(self, command: Command) -> None:
-        """~: count characters from the cursor switch case, up to the line end, and the
-        cursor goes to the one after them. On an empty line nothing happens. Otherwise
-        it's an undo step, as in vim, even if no character has a case."""
-        lines = self._lines()
-        pos = self._pos(lines)
-        text = lines[pos.line]
-        if not text:
-            return
-        end = min(pos.col + (command.count or 1), len(text))
-        with self._change(pos) as edit:
-            edit.setPosition(self._to_qt(lines, pos))
-            edit.setPosition(self._to_qt(lines, Pos(pos.line, end)), KEEP_ANCHOR)
-            edit.insertText("".join(map(switch_case, text[pos.col : end])))
-        self._put(self._lines(), Pos(pos.line, end))
+                self._edits.delete(lines, r, start)
 
     def _change_each_char(self, command: Command) -> None:
         char = command.key
         if char == "\r":
             return
         target = self._leave_visual(command)
-        if target is None:
-            return
-        lines, r, start = target
-        with self._change(start) as edit:
-            for line in range(r.start.line, r.end.line + 1):
-                first = 0 if r.linewise or line > r.start.line else r.start.col
-                last = len(lines[line]) if r.linewise or line < r.end.line else r.end.col
-                if first < last:
-                    edit.setPosition(self._to_qt(lines, Pos(line, first)))
-                    edit.setPosition(self._to_qt(lines, Pos(line, last)), KEEP_ANCHOR)
-                    if char is None:
-                        edit.insertText("".join(map(switch_case, lines[line][first:last])))
-                    else:
-                        edit.insertText(char * (last - first))
-        self._put(self._lines(), start if char is None else r.start)
-
-    def _switch_visual(self, command: Command) -> None:
-        mode = Mode.VISUAL if command.name == "v" else Mode.VISUAL_LINE
-        if mode is self._mode:
-            self._leave_visual()
-            return
-        if self._visual is None:
-            position = self._editor.textCursor().position()
-            self._visual = _Selection(self._editor.document(), position, position)
-        if self._set_mode(mode):
-            self._show_visual()
-
-    def _swap_ends(self, command: Command) -> None:
-        """o in Visual mode: the cursor goes to the other end of the selection."""
-        assert self._visual is not None
-        self._visual.swap()
-        self._want = None
-        self._show_visual()
-
-    def _selection(self, lines: Lines) -> tuple[Pos, Pos]:
-        """The two ends of the Visual selection: where it started, and the cursor."""
-        assert self._visual is not None
-        return (
-            self._from_qt(lines, self._visual.anchor.position()),
-            self._from_qt(lines, self._visual.end.position()),
-        )
-
-    def _qt_selection(self, lines: Lines) -> tuple[int, int]:
-        """The editor's anchor and position that show the Visual selection."""
-        anchor, end = self._selection(lines)
-        r = visual_range(lines, anchor, end, self._mode is Mode.VISUAL_LINE)
-        low, high = self._span(lines, r)
-        return (low, high) if anchor <= end else (high, low)
-
-    def _show_visual(self) -> None:
-        """Set the editor's selection to the Visual one, and draw the cursor."""
-        anchor, position = self._qt_selection(self._lines())
-        cursor = self._editor.textCursor()
-        if (cursor.anchor(), cursor.position()) != (anchor, position):
-            cursor.setPosition(anchor)
-            cursor.setPosition(position, KEEP_ANCHOR)
-            self._busy = True
-            try:
-                self._editor.setTextCursor(cursor)
-            finally:
-                self._busy = False
-        self._update_cursor()
-
-    def _adopt_selection(self, cursor: QTextCursor) -> None:
-        """Visual mode for a selection the mouse or the app made: the same characters,
-        with vim's cursor on the last one at the editor's cursor end."""
-        lines = self._lines()
-        low = min(cursor.anchor(), cursor.position())
-        high = max(cursor.anchor(), cursor.position())
-        first = self._from_qt(lines, low)
-        last = self._from_qt(lines, high)
-        if last.col > 0:
-            last = Pos(last.line, last.col - 1)
-        elif last.line > first.line:
-            last = Pos(last.line - 1, len(lines[last.line - 1]))
-        anchor, end = (first, last) if cursor.position() == high else (last, first)
-        self._visual = _Selection(
-            self._editor.document(), self._to_qt(lines, anchor), self._to_qt(lines, end)
-        )
-        self._want = None
-        self._set_mode(Mode.VISUAL)
-
-    def _visual_cursor_moved(self, cursor: QTextCursor) -> None:
-        """The editor's cursor moved in Visual mode, and not by vim: a click, a drag, or
-        the app. Text changes move both ends along, which shows nothing new."""
-        valid = (
-            self._visual is not None
-            and self._visual.anchor.document() is self._editor.document()
-            and not self._mouse_down
-        )
-        if valid and self._qt_selection(self._lines()) == (cursor.anchor(), cursor.position()):
-            self._update_cursor()
-        elif cursor.hasSelection():
-            self._adopt_selection(cursor)
-        else:
-            # a click, or the app put the cursor somewhere: back to Normal mode there
-            self._drop_visual()
-            self._set_mode(Mode.NORMAL)
-            self._on_cursor_moved()
-
-    def _drop_visual(self) -> None:
-        """Forget the Visual selection; the editor's selection stays as it is."""
-        self._visual = None
-        self._caret.show_at(None)
-
-    def _leave_visual(self, command: Command | None = None) -> tuple[Lines, Range, Pos] | None:
-        lines = self._lines()
-        anchor, end = self._selection(lines)
-        linewise = self._mode is Mode.VISUAL_LINE
-        r = visual_range(lines, anchor, end, linewise)
-        start = visual_start(anchor, end, linewise)
-        target = _CommandTarget(self._editor, r if command else None)
-        self._drop_visual()
-        if not self._set_mode(Mode.NORMAL, target, end) or command is None:
-            return None
-        if changes_text(command, visual=True) and self._read_only():
-            return None
-        return lines, r, start
+        if target is not None:
+            self._edits.change_each_char(*target, char)
 
     def _visual_paste(self, command: Command) -> None:
         """p in Visual mode: the register's text takes the selection's place, and the
@@ -1057,234 +594,95 @@ class VimMode(QObject):
             return
         if not register.text:
             if not empty:
-                self._delete(lines, r, start)
+                self._edits.delete(lines, r, start)
             return
-        body = register.text.removesuffix("\n") if register.linewise else register.text
-        begin, end = self._span(lines, r)
-        with self._change(start) as edit:
-            edit.setPosition(begin)
-            edit.setPosition(end, KEEP_ANCHOR)
-            if r.linewise:
-                chunk = "\n".join([body] * count)
-            elif register.linewise:
-                chunk = "\n" + "\n".join([body] * count) + ("" if no_lines else "\n")
-            else:
-                chunk = body * count
-            edit.insertText(chunk)
-        lines = self._lines()
-        if r.linewise or register.linewise:
-            line = r.start.line + (not r.linewise)
-            self._put(lines, Pos(line, first_non_blank(lines[line])))
-        elif "\n" in chunk:
-            self._put(lines, self._from_qt(lines, begin))
-        else:
-            self._put(lines, self._from_qt(lines, begin + utf16_len(chunk) - 1))
+        self._edits.visual_paste(lines, r, start, register, count, no_lines)
 
     def _paste(self, command: Command) -> None:
         register = self.registers.read(clipboard=self.clipboard)
         count = command.count or 1
         if not register.text or not can_repeat(register.text, count):
             return
-        lines = self._lines()
-        pos = self._pos(lines)
-        after = command.name == "p"
-        document = self._editor.document()
-        if register.linewise:
-            body = register.text.removesuffix("\n")
-            block = document.findBlockByNumber(pos.line)
-            if after:
-                at, chunk = block.position() + block.length() - 1, ("\n" + body) * count
-            else:
-                at, chunk = block.position(), (body + "\n") * count
-            with self._change(pos) as edit:
-                edit.setPosition(at)
-                edit.insertText(chunk)
-            lines = self._lines()
-            line = pos.line + 1 if after else pos.line
-            self._put(lines, Pos(line, first_non_blank(lines[line])))
-            return
-        text = lines[pos.line]
-        at = self._to_qt(lines, Pos(pos.line, min(pos.col + 1, len(text)) if after else pos.col))
-        chunk = register.text * count
-        with self._change(pos) as edit:
-            edit.setPosition(at)
-            edit.insertText(chunk)
-        lines = self._lines()
-        # on the last character pasted, or on the first if it was more than one line
-        if "\n" in chunk:
-            self._put(lines, self._from_qt(lines, at))
-        else:
-            self._put(lines, self._from_qt(lines, at + utf16_len(chunk) - 1))
+        self._edits.paste(register, count, command.name == "p")
 
-    def _join(self, command: Command) -> None:
-        lines = self._lines()
-        pos = self._pos(lines)
-        count = max(command.count or 2, 2)
-        if pos.line + count > len(lines):
-            if count == 2:
-                return  # on the last line: nothing to join
-            count = len(lines) - pos.line
-            if count < 2:
-                # vim "joins" the one line, which only moves the cursor
-                self._put(lines, Pos(pos.line, 0))
-                return
-        raws = [lines.raw(i) for i in range(pos.line, pos.line + count)]
-        parts = join_parts(raws)
-        document = self._editor.document()
-        last_break = document.findBlockByNumber(pos.line + count - 1).position() - 1
-        removed = sum(1 + blanks - len(space) for blanks, space in parts[:-1])
-        with self._change(pos) as edit:
-            # from the last line up, so the lines above keep their positions
-            for i in range(len(parts), 0, -1):
-                blanks, space = parts[i - 1]
-                block = document.findBlockByNumber(pos.line + i)
-                edit.setPosition(block.position() - 1)
-                edit.setPosition(block.position() + blanks, KEEP_ANCHOR)
-                edit.removeSelectedText()
-                if space:
-                    edit.insertText(space)
-        lines = self._lines()
-        self._put(lines, self._from_qt(lines, last_break - removed))
-
-    def _store(self, lines: Lines, r: Range, *, yank: bool = False) -> bool:
+    def _store(self, lines: DocumentLines, r: Range, *, yank: bool = False) -> bool:
         value = Register(range_text(lines, r), r.linewise)
         if not self.clipboard:
             self.registers.write(value)
             return True
-        mode = self._mode
-        target = _CommandTarget(self._editor, r)
+        mode = self.mode
+        target = CommandTarget(self._editor, r)
         self.registers.write(value, clipboard=True)
-        return self._can_continue(mode, target) and (yank or not self._read_only())
+        return self._can_continue(mode, target) and (yank or not self._cursor.read_only())
 
-    def _has_no_lines(self, lines: Lines) -> bool:
+    def _has_no_lines(self, lines: DocumentLines) -> bool:
         self._history.check(self._editor.document())
         return self._history.no_lines and len(lines) == 1 and not lines[0]
 
-    @contextmanager
-    def _change(self, saved: Pos) -> Iterator[QTextCursor]:
-        self._busy = True
-        try:
-            with self._history.change(self._editor.document(), saved) as edit:
-                yield edit
-        finally:
-            self._busy = False
-
-    def _undo_command(self, command: Command) -> None:
-        self._busy = True
-        try:
-            saved, changed = self._history.apply(
-                self._editor.document(), command.count or 1, redo=command.name == "<C-r>"
-            )
-        finally:
-            self._busy = False
-        lines = self._lines()
-        if changed:
-            first = self._from_qt(lines, min(start for start, _ in changed)).line
-            last = self._from_qt(lines, max(end for _, end in changed)).line
-            self._put(lines, undo_cursor(lines, saved, first, last))
-        else:
-            self._put(lines, self._pos(lines))
+    def _change_text(self, lines: DocumentLines, r: Range, start: Pos, empty: bool) -> None:
+        """c: delete the range and type in its place. Whole lines leave one empty line
+        (no autoindent). The delete and the typing are one undo step."""
+        if r.linewise and r.end.line > r.start.line:
+            # vim deletes the lines below the first one with the cursor a line down, so
+            # that's where its undo puts it back
+            start = Pos(start.line + 1, start.col)
+        change = None if empty else (lines, r)
+        insert = self._begin_insert(start, count=1, open_line=False, change=change)
+        if insert is not None:
+            insert.change(lines, r, empty)
 
     def _start_insert(self, command: Command) -> None:
-        lines = self._lines()
-        pos = self._pos(lines)
-        text = lines[pos.line]
+        lines = self._cursor.lines()
+        pos = self._cursor.pos(lines)
         name = command.name
         open_line = name in ("o", "O")
-        if not self._begin_insert(pos if open_line else None, command.count or 1, open_line):
-            return
-        cursor = self._editor.textCursor()
-        cursor.clearSelection()
-        if open_line:
-            at = self._to_qt(lines, Pos(pos.line, len(text) if name == "o" else 0))
-            # in an edit block, so Qt can't add it to the undo step before
-            edit = QTextCursor(self._editor.document())
-            edit.beginEditBlock()
-            edit.setPosition(at)
-            edit.insertText("\n")
-            edit.endEditBlock()
-            cursor.setPosition(at + 1 if name == "o" else at)
-        else:
-            if name == "i":
-                col = pos.col
-            elif name == "a":
-                col = min(pos.col + 1, len(text))
-            elif name == "I":
-                # the first non-blank, or the line end if it's all blanks
-                col = next((i for i, ch in enumerate(text) if ch not in BLANKS), len(text))
-            else:
-                col = len(text)
-            cursor.setPosition(self._to_qt(lines, Pos(pos.line, col)))
-        self._typing_starts(cursor)
+        insert = self._begin_insert(pos if open_line else None, command.count or 1, open_line)
+        if insert is not None:
+            insert.start(lines, pos, name)
 
     def _begin_insert(
         self,
         saved: Pos | None,
         count: int,
         open_line: bool,
-        change: tuple[Lines, Range] | None = None,
-    ) -> bool:
+        change: tuple[DocumentLines, Range] | None = None,
+    ) -> InsertSession | None:
         """Start an insert session, before anything in it changes the text."""
-        document = self._editor.document()
-        target = _CommandTarget(self._editor, change[1] if change else None)
+        target = CommandTarget(self._editor, change[1] if change else None)
         if (
             not self._set_mode(Mode.INSERT, target)
-            or self._read_only()
+            or self._cursor.read_only()
             or (change is not None and not self._store(*change))
         ):
-            if self._mode is Mode.INSERT:
+            if self.mode is Mode.INSERT:
                 self._set_mode(Mode.NORMAL)
-            return False
-        self._history.check(document)
-        self._insert = _Insert(
-            count=count,
-            open_line=open_line,
-            document=document,
-            size=document.characterCount(),
-            origin=document.toRawText() if document.isUndoAvailable() else None,
-            saved=saved,
-            no_lines=self._history.no_lines,
-        )
+            return None
+        self._insert = InsertSession(self._cursor, self._history, saved, count, open_line)
+        document = self._insert.document
         document.undoCommandAdded.connect(self._on_undo_step)
         document.contentsChange.connect(self._on_insert_change)
         document.redoAvailable.connect(self._on_redo_available)
-        return True
-
-    def _typing_starts(self, cursor: QTextCursor) -> None:
-        self._editor.setTextCursor(cursor)
-        assert self._insert is not None
-        if self._insert.count > 1:
-            self._insert.start = cursor.position()
-            self._insert.before = self._utf16()
+        return self._insert
 
     def _on_undo_step(self) -> None:
-        if self._insert is not None and not self._busy:
-            self._insert.levels += 1
+        if self._insert is not None and not self._cursor.busy:
+            self._insert.undo_steps += 1
 
     def _on_insert_change(self, position: int, removed: int, added: int) -> None:
-        insert = self._insert
-        if insert is None or self._busy:
-            return
-        if insert.levels == 0:
-            # no new undo step for this change: Qt added it to the one before
-            insert.merged_outside = True
-        insert.edited = True
-        if insert.saved is None:
-            # the session's own document: the editor may show another one by now, or be
-            # half gone, as when the app quits in Insert mode
-            document = insert.document
-            insert.saved = _from_qt(document, Lines(_Blocks(document)), position)
+        if self._insert is not None and not self._cursor.busy:
+            self._insert.on_change(position)
 
     def _on_redo_available(self, available: bool) -> None:
-        if available and self._insert is not None and not self._busy:
-            self._insert.messy = True
+        if available and self._insert is not None and not self._cursor.busy:
+            self._insert.redo_became_available = True
 
     def _leave_insert(self) -> None:
         insert = self._insert
         if insert is not None and insert.document is self._editor.document():
             if insert.count > 1:
-                self._repeat(insert)
-            self._end_insert(insert)
+                insert.repeat()
+            self._disconnect(insert)
+            insert.finish()
         else:
             # A tab switch may have deleted the old document. Drop its session
             # before reading it again or repeating its text in the new one.
@@ -1292,11 +690,11 @@ class VimMode(QObject):
         if not self._set_mode(Mode.NORMAL):
             return
         # like vim, the cursor steps back onto the last character typed
-        lines = self._lines()
-        pos = self._pos(lines)
-        self._go(lines, Pos(pos.line, max(pos.col - 1, 0)))
+        lines = self._cursor.lines()
+        pos = self._cursor.pos(lines)
+        self._cursor.go(lines, Pos(pos.line, max(pos.col - 1, 0)))
 
-    def _disconnect(self, insert: _Insert) -> None:
+    def _disconnect(self, insert: InsertSession) -> None:
         self._insert = None
         document = insert.document
         with suppress(RuntimeError, TypeError):
@@ -1318,180 +716,31 @@ class VimMode(QObject):
         elif insert.edited:
             self._history.no_lines = False
 
-    def _end_insert(self, insert: _Insert) -> None:
-        self._disconnect(insert)
-        document = insert.document
-        one_step = insert.levels == 1 and not insert.merged_outside
-        if insert.messy or not document.isUndoRedoEnabled():
-            changed = None
-        elif not insert.edited:
-            changed = False
-        elif one_step and document.characterCount() != insert.size:
-            changed = True
-        else:
-            changed = self._regroup(insert)
-        if changed is None:
-            self._history.clear()
-        elif changed:
-            self._history.record(UndoStep(insert.saved, insert.no_lines))
-        elif insert.edited and insert.no_lines:
-            # typed and deleted again: Qt has no step, but vim's goes back to no lines
-            self._history.record(UndoStep(insert.saved, True, in_qt=False))
-        if insert.edited:
-            self._history.no_lines = False
-        self._history.sync(document)
-
-    def _regroup(self, insert: _Insert) -> bool | None:
-        document = insert.document
-        final = document.toRawText()
-        modified = document.isModified()
-        position = self._editor.textCursor().position()
-        steps = insert.levels + insert.merged_outside
-        self._busy = True
-        try:
-            undone = 0
-            while undone < steps and document.isUndoAvailable():
-                document.undo()
-                undone += 1
-            now = document.toRawText()
-            origin = now if insert.origin is None else insert.origin
-            restored = now == origin and document.characterCount() == insert.size
-            if undone != steps or (not restored and not insert.merged_outside):
-                for _ in range(undone):
-                    document.redo()
-                return None
-            if now != origin:
-                # the step before took the session's first change: make it again alone
-                _replace(document, now, origin)
-            changed = final != origin
-            if changed:
-                _replace(document, origin, final)
-            else:
-                document.clearUndoRedoStacks(QTextDocument.Stacks.RedoStack)
-        finally:
-            self._busy = False
-            # The app may have saved during Insert mode. Regrouping undo steps
-            # leaves the text as it was, so it must keep that saved state too.
-            document.setModified(modified)
-            cursor = self._editor.textCursor()
-            cursor.setPosition(min(position, document.characterCount() - 1))
-            self._editor.setTextCursor(cursor)
-        return changed
-
-    def _repeat(self, insert: _Insert) -> None:
-        """Type the text again, count - 1 more times, like vim's `3ix<Esc>`."""
-        cursor = self._editor.textCursor()
-        typed = self._typed(insert, cursor.position())
-        if typed is None or not (typed or insert.open_line):
-            return
-        chunk = "\n" + typed if insert.open_line else typed
-        if not can_repeat(chunk, insert.count):
-            return
-        cursor.clearSelection()
-        cursor.insertText(chunk * (insert.count - 1))
-        self._editor.setTextCursor(cursor)
-
-    def _typed(self, insert: _Insert, position: int) -> str | None:
-        """The text typed in this session, or None if more happened than typing at one
-        spot: the cursor moved away, or text before the start changed. Vim drops the
-        repeat then too."""
-        after = self._utf16()
-        start = insert.start * 2
-        grown = len(after) - len(insert.before)
-        if grown < 0 or position * 2 != start + grown:
-            return None
-        if (
-            after[:start] != insert.before[:start]
-            or after[start + grown :] != insert.before[start:]
-        ):
-            return None
-        return after[start : start + grown].decode("utf-16-le").replace(PARAGRAPH_SEPARATOR, "\n")
-
-    def _utf16(self) -> bytes:
-        return self._editor.document().toRawText().encode("utf-16-le", "surrogatepass")
-
-    def _can_continue(self, mode: Mode, target: _CommandTarget) -> bool:
-        return self._enabled and self._mode is mode and target.unchanged(self._editor)
+    def _can_continue(self, mode: Mode, target: CommandTarget) -> bool:
+        return self.enabled and self.mode is mode and target.unchanged(self._editor)
 
     def _set_mode(
-        self, mode: Mode, target: _CommandTarget | None = None, position: Pos | None = None
+        self, mode: Mode, target: CommandTarget | None = None, position: Pos | None = None
     ) -> bool:
         if target is None:
-            target = _CommandTarget(self._editor)
-        changed = mode is not self._mode
-        self._mode = mode
+            target = CommandTarget(self._editor)
+        changed = mode is not self.mode
+        self._cursor.mode = mode
         if position is None:
-            self._update_cursor()
+            self._cursor.update()
         else:
-            self._busy = True
-            try:
-                self._put(self._lines(), position)
-            finally:
-                self._busy = False
+            with self._cursor.suspend_tracking():
+                self._cursor.put(self._cursor.lines(), position)
         if changed:
             self.mode_changed.emit(mode)
         return self._can_continue(mode, target)
+
+    def _clear_pending(self) -> None:
+        self._parser.reset()
+        self._emit_pending()
 
     def _emit_pending(self) -> None:
         pending = self._parser.pending
         if pending != self._pending:
             self._pending = pending
             self.pending_changed.emit(pending)
-
-
-def _from_qt(document: QTextDocument, lines: Lines, position: int) -> Pos:
-    """Like Lines.from_qt, but the document finds the line."""
-    block = document.findBlock(position)
-    if not block.isValid():
-        block = document.lastBlock()
-    line = block.blockNumber()
-    return Pos(line, lines.col_at(line, position - block.position()))
-
-
-def _replace(document: QTextDocument, old: str, new: str) -> None:
-    """Turn the document's text from old into new with one edit block, changing only
-    the part between what they share at the start and at the end."""
-    head = _shared_head(old, new)
-    tail = _shared_head(old[head:][::-1], new[head:][::-1])
-    edit = QTextCursor(document)
-    edit.beginEditBlock()
-    edit.setPosition(utf16_len(old[:head]))
-    edit.setPosition(utf16_len(old[: len(old) - tail]), KEEP_ANCHOR)
-    edit.removeSelectedText()
-    text = new[head : len(new) - tail]
-    if text:
-        edit.insertText(text.replace(PARAGRAPH_SEPARATOR, "\n"))
-    edit.endEditBlock()
-
-
-def _shared_head(a: str, b: str) -> int:
-    """How many code points a and b share at the start."""
-    low, high = 0, min(len(a), len(b))
-    while low < high:
-        mid = (low + high + 1) // 2
-        if a[:mid] == b[:mid]:
-            low = mid
-        else:
-            high = mid - 1
-    return low
-
-
-class _Blocks(Sequence[str]):
-    """The texts of a document's blocks (vim's lines), read when asked."""
-
-    def __init__(self, document: QTextDocument) -> None:
-        self._document = document
-
-    def __len__(self) -> int:
-        return self._document.blockCount()
-
-    @overload
-    def __getitem__(self, index: int) -> str: ...
-    @overload
-    def __getitem__(self, index: slice) -> list[str]: ...
-    def __getitem__(self, index: int | slice) -> str | list[str]:
-        if isinstance(index, slice):
-            return [self[i] for i in range(*index.indices(len(self)))]
-        if not 0 <= index < len(self):
-            raise IndexError(index)
-        return self._document.findBlockByNumber(index).text()

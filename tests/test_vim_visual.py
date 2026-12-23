@@ -179,6 +179,28 @@ def test_mode_signals(editor: QPlainTextEdit) -> None:
     ]
 
 
+def test_visual_change_across_modes(editor: QPlainTextEdit) -> None:
+    vim = start_vim(editor, "a😀bcdef", 0, 1)
+    modes: list[Mode] = []
+    pending: list[str] = []
+    vim.mode_changed.connect(modes.append)
+    vim.pending_changed.connect(pending.append)
+
+    send(editor, "v2lcX<CR>Y<Esc>")
+    assert modes == [Mode.VISUAL, Mode.NORMAL, Mode.INSERT, Mode.NORMAL]
+    assert pending == ["2", ""]
+    assert text_of(editor) == "aX\nYdef"
+    assert cursor_of(editor) == Pos(1, 0)
+    assert vim.registers.read() == Register("😀bc")
+
+    send(editor, "u")
+    assert text_of(editor) == "a😀bcdef"
+    assert cursor_of(editor) == Pos(0, 1)
+    send(editor, "<C-r>")
+    assert text_of(editor) == "aX\nYdef"
+    assert vim.registers.read() == Register("😀bc")
+
+
 def test_counts_and_pending_keys(editor: QPlainTextEdit) -> None:
     vim = start_vim(editor, T, 0, 0)
     shown: list[str] = []
