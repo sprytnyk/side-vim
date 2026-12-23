@@ -7,15 +7,14 @@
 [![Linux test coverage](https://codecov.io/gh/sprytnyk/side-vim/branch/main/graph/badge.svg)](https://codecov.io/gh/sprytnyk/side-vim)
 ![AI-assisted](https://img.shields.io/badge/AI-assisted-orange)
 
-A Vim mode for PySide6's `QPlainTextEdit`. Attach it to an existing editor to add
-Normal, Insert, Visual and Visual Line modes.
+Vim keys for PySide6's `QPlainTextEdit`. Attach `VimMode` to an existing editor
+to add Normal, Insert, Visual and Visual Line modes.
 
 ![The demo in Visual mode, with text selected and the mode in the status bar](https://raw.githubusercontent.com/sprytnyk/side-vim/main/docs/demo.png)
 
 ## Install
 
-Requires Python 3.12 or newer and PySide6 6.8 or newer. Installing side-vim also
-installs PySide6-Essentials.
+Requires Python 3.12+ and PySide6 6.8+. The package installs PySide6-Essentials.
 
 ```sh
 uv add side-vim
@@ -26,64 +25,92 @@ uv add side-vim
 ```python
 import sys
 
-from PySide6.QtWidgets import QApplication, QLabel, QPlainTextEdit, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QApplication, QPlainTextEdit
 
 from side_vim import VimMode
 
 app = QApplication(sys.argv)
-window = QWidget()
 editor = QPlainTextEdit("Try w, i, Esc, v and y.")
-status = QLabel()
-layout = QVBoxLayout(window)
-layout.addWidget(editor)
-layout.addWidget(status)
-
-vim = VimMode(editor)  # Starts in Normal mode. Qt deletes it with the editor.
-status.setText(vim.mode.value)
-vim.mode_changed.connect(lambda mode: status.setText(mode.value))
-
-window.resize(800, 500)
-window.show()
-editor.setFocus()
+vim = VimMode(editor)
+editor.setWindowTitle(vim.mode.value)
+vim.mode_changed.connect(lambda mode: editor.setWindowTitle(mode.value))
+editor.show()
 sys.exit(app.exec())
 ```
 
-Attach one `VimMode` per editor. Import `Mode` to compare `vim.mode` with
-`Mode.NORMAL`, `Mode.INSERT`, `Mode.VISUAL` or `Mode.VISUAL_LINE`.
+Attach one `VimMode` per editor. It starts in Normal mode. Qt deletes it with
+the editor. Run `python -m side_vim` to try the
+[demo](https://github.com/sprytnyk/side-vim/blob/main/side_vim/__main__.py).
+
+## Supported keys
+
+| Action | Keys |
+| --- | --- |
+| Move | `h j k l`, `w b e`, `W B E`, `0 ^ $`, `gg G` |
+| Insert | `i a I A o O` |
+| Delete, change, yank | `d c y` with a motion, `dd cc yy`, `x D C` |
+| Paste, join | `p P`, `J` |
+| Replace a character | `r` followed by the new character |
+| Switch case | `~` |
+| Undo, redo | `u`, `Ctrl+R` |
+| Select | `v` for characters, `V` for lines. Motions extend the selection. |
+| Edit a selection | `d c y x p r ~`. Use `o` to switch ends. |
+| Search | `/ ?` open the app's search. `n` repeats it and `N` reverses it. |
+| Scroll a line | `Ctrl+E`, `Ctrl+Y` |
+| Scroll half a screen | `Ctrl+D`, `Ctrl+U` |
+| Scroll a screen | `Ctrl+F`, `Ctrl+B` |
+| Return to Normal | `Esc`, `Ctrl+[` |
+| Command line | `:` |
+| Window command | `Ctrl+W` followed by a key |
+| Spelling | `z=`, `]s [s`, `zg zG` |
+
+Counts work with motions and edits. For example, `3w` moves three words,
+`2dd` deletes two lines and `3ix<Esc>` inserts `xxx`.
+
+After `r`, press Enter for a line break, `Ctrl+E` to copy from below or
+`Ctrl+Y` to copy from above. Use `Ctrl+V` for a literal key or a character
+code such as `u20ac`. Use `Ctrl+K` for a
+[digraph](https://vimhelp.org/digraph.txt.html), such as `e:` for ë. Esc cancels.
+
+The app handles command line, window and spelling commands in Normal mode.
+side-vim has no repeat (`.`), text objects, macros, marks, named registers or
+block selection.
+
+## App integration
+
+Import `Mode` from `side_vim` to compare `vim.mode` with `Mode.NORMAL`,
+`Mode.INSERT`, `Mode.VISUAL` or `Mode.VISUAL_LINE`.
 
 | API | Behavior |
 | --- | --- |
 | `vim.mode_changed.connect(callback)` | Calls `callback(mode)` when the mode changes. |
-| `vim.pending_changed.connect(callback)` | Calls `callback(text)` with pending keys such as `2d`, or `""` when done. Moving the focus to another widget drops pending keys, as a click in another window does in Vim. Switching apps or opening a menu keeps them. |
-| `vim.escape_hook = callback` | Calls `callback()` before handling Esc. Return `True` if the app used it, for example to close a popup. |
-| `vim.search_hook = callback` | `/` calls `callback(True)`; `?` calls `callback(False)`. The app opens its search UI. |
-| `vim.command_hook = callback` | `:` calls `callback()` in Normal mode. The app opens its command line. |
-| `vim.window_hook = callback` | `Ctrl+W` and one more key call `callback(key)`, such as `"h"` for `Ctrl+W h`. The app moves the focus, for example to a panel beside the editor. |
-| `vim.spell_hook = callback` | The spelling commands call `callback(command, count)`, such as `("z=", None)` or `("]s", 2)`. The app shows suggestions, moves the cursor or adds the word. |
-| `vim.set_search("rent", forward=True)` | Saves the search text and jumps to the next match. `n` repeats in that direction; `N` reverses it. |
-| `vim.normal()` | Goes to Normal mode as Esc does, from Insert or Visual mode. |
-| `vim.clipboard = True` | Uses the system clipboard for yank, delete, change and paste. Defaults to `False`. |
-| `vim.layout_map = UKRAINIAN` | Maps Ukrainian letters to Vim keys. This is the default; import `UKRAINIAN` from `side_vim`. Set `None` to disable it, or pass your own dictionary. |
-| `vim.set_enabled(False)` | Restores the plain editor and its cursor. `True` enables Vim in Normal mode. Read the setting through `vim.enabled`. |
-| `vim.detach()` | Removes Vim from the editor. To turn it off for a while, use `set_enabled(False)`. |
+| `vim.pending_changed.connect(callback)` | Calls `callback(text)` with pending keys such as `2d`, or `""` when done. |
+| `vim.escape_hook = callback` | Calls `callback()` before handling Esc. Return `True` if the app handled the key. |
+| `vim.search_hook = callback` | `/` calls `callback(True)`. `?` calls `callback(False)`. |
+| `vim.command_hook = callback` | `:` calls `callback()`. |
+| `vim.window_hook = callback` | `Ctrl+W` calls `callback(key)` with the next key. `h`, `Ctrl+H` and Left all give `"h"`. |
+| `vim.spell_hook = callback` | Calls `callback(command, count)`, for example `("z=", None)` or `("]s", 2)`. |
+| `vim.normal()` | Leave Insert or Visual mode as with Esc. |
+| `vim.set_enabled(False)` | Restore the plain editor. Pass `True` to resume in Normal mode. Read the state with `vim.enabled`. |
+| `vim.detach()` | Remove Vim permanently from this editor. |
 
-Hooks that change focus should do so before returning. If an input method commits
-several characters at once, side-vim passes the rest to the new focus. If the hook
-moves focus later, side-vim handles the rest as Vim keys in the editor.
+Moving focus to another widget clears pending keys. Opening a menu or switching
+apps keeps them. Move focus before a hook returns so the new widget receives
+any remaining text from the input method.
 
-When the app accepts a search, call `set_search` with its text and direction,
-after `normal()` if the search was opened from Insert mode.
-Search is case-sensitive, wraps around the document, and uses plain text rather
-than regular expressions. Each editor keeps its own search. An empty string
-clears it. In Insert mode or while disabled, `set_search` saves the search without
-moving the cursor. The [demo](https://github.com/sprytnyk/side-vim/blob/main/side_vim/__main__.py)
-shows a find bar and an Esc hook together.
+### Search
+
+Use `search_hook` to open your search box. Call `vim.set_search("rent", forward=True)`
+to jump to the next match. Search is literal, case-sensitive and wraps around.
+Each editor saves its own search. Pass `""` to clear it.
+
+In Insert mode or while disabled, `set_search` saves the search without moving
+the cursor. To leave Insert mode and jump to a match, call `vim.normal()` first.
 
 ### Command line
 
-`CommandLine` is a widget the app can put in its layout. It reads the command
-name and passes the remaining text to an app-supplied callback. It does not
-save files or close windows itself.
+Add `CommandLine` to your app's layout. Each callback gets the text after
+the command name. The app handles saving, closing and errors.
 
 ```python
 from side_vim import CommandLine
@@ -95,117 +122,69 @@ line.register("q", lambda args: window.close())
 vim.command_hook = lambda: line.open(editor)
 ```
 
-`open(origin)` shows an empty field and returns focus to `origin` on Enter or
-Esc. Apps can also open it from another pane. An empty command does nothing;
-an unregistered command emits `line.unknown_command` with the entered text.
-`register` replaces an existing name, and `unregister(name)` removes it. The
-app decides how to handle arguments and report errors. The command line does
-not interpret Vim ranges, abbreviations or history.
+`open(origin)` clears the field. Enter and Esc return focus to `origin`.
+An empty command does nothing. Unknown commands emit `line.unknown_command`
+with the entered text. Registering a name again replaces its callback.
+`line.unregister(name)` removes it. Vim ranges, abbreviations and command
+history are unsupported.
 
-Apps can also import `split_clusters`, `utf16_len` and `char_class` from
-`side_vim` for text handling consistent with its Vim keys.
+### Sharing the unnamed register
 
-The unnamed register is shared between editors in the same process. With
-`clipboard=False`, yank in one editor and paste in another. With `clipboard=True`,
-text copied in another app pastes as whole lines if it ends in a newline.
+By default, you can yank in one editor and paste in another in the same
+process. To limit sharing to a group, give those editors the same store.
 
-## Supported keys
+```python
+from side_vim import Register, RegisterStore, VimMode
 
-Counts work with motions and edits: `3w`, `5G`, `2dd`, `y3j`. A counted insert
-repeats the typed text: `3ix<Esc>` inserts `xxx`.
+registers = RegisterStore()
+left = VimMode(left_editor, registers=registers)
+right = VimMode(right_editor, registers=registers)
 
-| Action | Keys |
-| --- | --- |
-| Move | `h j k l`, `w b e`, `W B E`, `0 ^ $`, `gg G` |
-| Insert | `i a I A o O` |
-| Delete, change, yank | `d c y` followed by a motion; `dd cc yy`, `x D C` |
-| Paste, join | `p P`, `J` |
-| Replace characters | `r` and a character: `3rx` turns three characters into `xxx` |
-| Switch case | `~`: `3~` turns `abc` into `ABC` and moves past it |
-| Undo, redo | `u`, `Ctrl+R` |
-| Select | `v` for characters, `V` for lines; motions extend the selection |
-| Edit a selection | `d c y x p r ~`; `o` switches its ends |
-| Search | `/ ?` through the app hook, then `n N` |
-| Command line | `:` through the app hook in Normal mode |
-| Scroll a line | `Ctrl+E`, `Ctrl+Y` |
-| Scroll half a screen | `Ctrl+D`, `Ctrl+U` |
-| Scroll a screen | `Ctrl+F`, `Ctrl+B` |
-| Return to Normal | `Esc`, `Ctrl+[` |
-| Window command | `Ctrl+W` and a key, through the app hook |
-| Spelling | `z=`, `]s [s`, `zg zG`, through the app hook |
+left.registers.write(Register("one\n", linewise=True))
+saved = right.registers.read()
+assert saved.text == "one\n" and saved.linewise
+```
 
-In Normal and Visual modes, the Ctrl keys above take priority over app shortcuts.
-`j` and `k` keep the screen column across tabs and wide characters, and a wrapped
-line counts as one line, as in Vim.
+By default, side-vim uses only the register. Set `vim.clipboard = True` on
+an editor to write yanks, deletes and changes to both the register and the
+system clipboard. Paste then reads the clipboard, even across separate stores.
+Editors in the same app keep the selection type. For plain text copied
+from another app, a final newline means whole lines.
 
-After `r`, Enter puts in a line break, and `Ctrl+E` or `Ctrl+Y` copy the
-characters below or above. `Ctrl+V` puts in the next key as it is, or a character
-code such as `065` or `u20ac`. `Ctrl+K` and two characters put in a
-[digraph](https://vimhelp.org/digraph.txt.html), such as `e:` for ë. Esc cancels
-`r`. These work as in Vim.
-
-This release has only the keys above. It has no repeat (`.`), text objects,
-`f t`, `g~ gu gU`, built-in colon commands, macros, marks, named registers or block
-selection.
+Direct calls to `read()` and `write()` use the clipboard only if you pass
+`clipboard=True` to the method.
 
 ## Differences from Vim
 
-side-vim follows Vim 9.1 with its default settings, except for these:
+These differences apply to Vim 9.1 with its default settings.
 
-- Joined emoji and flags, such as 👨‍👩‍👧 and 🇺🇦, are one character. Vim splits
-  them into their parts. Accents, CJK and single emoji work as in Vim, except
-  that `r Ctrl+E` and `r Ctrl+Y` copy an accented letter made of two code points
-  whole. Vim copies it without the accent.
-- Qt turns a carriage return into a line break, so `r` can't put one in. Vim
-  puts one in for `r Ctrl+V Enter`, and for Enter after `r` in Visual mode.
-  side-vim does nothing there, and Visual mode keeps its selection.
-- After `r Ctrl+V` and part of a code, such as `r Ctrl+V 6`, a key with no
-  character, such as an arrow, ends the code. Vim then also runs that key as a
-  command, but side-vim drops it.
-- Search uses plain text, not regular expressions.
-  `/` and `?` call `search_hook`, then the app shows its own search box and
-  passes the text to `set_search`.
-- side-vim has no windows. `Ctrl+W` and the key after it go to `window_hook`,
-  and the app decides what they do. `Ctrl+W Ctrl+H` and `Ctrl+W Left` arrive as
-  `h`, as in Vim. It works only in Normal mode, and the hook gets no count.
-- side-vim has no spell checker. `z=`, `]s`, `[s`, `zg` and `zG` go to
-  `spell_hook` with their count, and the app finds the words and shows the
-  suggestions. They work only in Normal mode. `]s` and `[s` aren't motions, so
-  `d]s` does nothing. side-vim doesn't have `zw`, `zW` or `zug`.
-- `J` puts one space after a period, like Vim with `nojoinspaces`. Vim's default
-  puts two.
-- Qt stops scrolling when the last line reaches the bottom of the editor. Vim
-  scrolls on until the last line is at the top, so `Ctrl+F` and `Ctrl+E` stop
-  sooner near the end. The cursor still goes to the line Vim picks.
-- In Insert mode, Esc and `Ctrl+[` go back to Normal mode. Every other key goes
-  to the editor, so arrows, Backspace and app shortcuts work as in any Qt
-  editor. side-vim doesn't have Vim's Insert mode keys, such as `Ctrl+W`,
-  `Ctrl+U` and `Ctrl+O`.
-- In Normal and Visual modes, Ctrl keys that side-vim doesn't use go to the
-  editor or the app, and so do PageUp, PageDown and the function keys. `Ctrl+A`
-  selects all, for example. Qt's keys that change the text do nothing in these
-  modes: paste, cut, `Ctrl+Backspace` and `Ctrl+Delete`. In Vim, `Ctrl+V` starts
-  a block selection, which side-vim doesn't have.
-- In Normal and Visual modes, Alt keys go to the app's shortcuts first, so
-  `Alt+H` can open a Help menu. gvim does the same with `winaltkeys=menu`.
-  side-vim has no Alt keys of its own, so an Alt key that no shortcut uses does
-  nothing. After `r` and `Ctrl+W`, the next key is side-vim's, even with Alt.
-- Other keys without a command do nothing in Normal mode. They never type text.
-- In Normal mode, an Esc with nothing pending goes to the app, so it can close a
-  dialog, for example. Vim does nothing with that Esc except ring its error bell.
-- A read-only editor allows movement, scrolling, selection, yank and search, and
-  ignores edits. Vim only warns when you change a read-only file.
-- Dragging with the mouse in Normal mode starts Visual mode.
+- In Insert mode, Qt handles every key except Esc and `Ctrl+[`. Vim and
+  the app share Qt's undo history.
+- In Normal and Visual modes, supported Ctrl keys take priority over app
+  shortcuts. Other Ctrl keys, PageUp, PageDown and function keys go to Qt.
+  Cut, paste, `Ctrl+Backspace` and `Ctrl+Delete` do nothing.
+- App shortcuts get Alt keys first, except after `r` or `Ctrl+W`. On macOS,
+  Ctrl means physical Control. Command shortcuts stay with the app.
+- In Normal mode, Esc goes to the app when no keys are pending. Unmapped
+  keys never type text. A mouse drag starts Visual mode.
+- Read-only editors allow movement, scrolling, selection, yank and search.
+  They ignore edits, including `z=`.
 - Outside Insert mode, Ukrainian letters work as the Latin keys in the same
-  place, so `ц` is `w`. Vim needs `langmap` for that. Punctuation stays as typed,
-  `ґ` isn't mapped because its key moves between layout variants, and `/` needs
-  the English layout. The character after `r` is text, so `кц` puts in ц, as
-  `langmap` does in Vim.
-- On macOS, Ctrl means the physical Control key. Command shortcuts stay with the
-  app.
-- The tab width comes from the editor's tab stop, not from a `tabstop` setting.
-- `u` and the app's undo share the editor's undo stack, so they undo the same
-  steps.
+  positions. For example, `ц` acts as `w`. Punctuation, `ґ` and the character
+  after `r` stay as typed. Use the English layout for `/`. Set `vim.layout_map`
+  to your own dictionary or use `None` to disable mapping. Import `UKRAINIAN`
+  from `side_vim` to restore the default.
+- Joined emoji and flags count as one character. `r Ctrl+E` and `r Ctrl+Y`
+  copy combining accents with their letters. Apps can use `split_clusters`,
+  `utf16_len` and `char_class` from `side_vim` for the same text handling.
+- Qt cannot insert a literal carriage return. `r Ctrl+V Enter` and Visual
+  `r Enter` leave the text and selection unchanged. An arrow key ends a
+  partial `Ctrl+V` code without running the arrow command.
+- `J` puts one space after a period. `j` and `k` keep the screen column
+  across tabs and wide characters. They count a wrapped line once and use
+  the editor's tab width.
+- Qt stops scrolling when the last line reaches the bottom of the editor.
+  `Ctrl+F` and `Ctrl+E` still move the cursor to the line Vim would choose.
 
 ## Develop
 
@@ -220,41 +199,13 @@ make digraphs  # Regenerate Vim digraphs
 make mac-keys  # Key checks on a Mac
 ```
 
-Tests run Qt offscreen. CI runs for release tags and can also be started from
-**Actions → CI → Run workflow**. It tests Linux, macOS and Windows on Python 3.12
-and 3.14, and the lowest allowed PySide6 on Python 3.12.
-The tests replay saved [Vim cases](https://github.com/sprytnyk/side-vim/tree/main/tests/cases),
-so CI doesn't need Vim. Recording them needs Vim, and the scrolling cases need a
-Unix terminal.
+Tests run Qt offscreen and replay saved
+[Vim cases](https://github.com/sprytnyk/side-vim/tree/main/tests/cases).
+`make record` needs a local Vim. Recording scroll cases also requires a Unix
+terminal.
 
-On each push to `main`, GitHub Actions runs the Linux test suite and updates the
-coverage badge. The test log lists the 15 slowest setup, test or cleanup steps.
+On macOS, `make mac-keys` sends keystrokes to the demo. Install Ukrainian-PC,
+start with the English (ABC) layout and avoid typing during the check.
 
-On a Mac, `make mac-keys` opens the demo and presses keys through macOS. It checks
-Ctrl and Cmd keys, search, the command line, read-only mode and the Ukrainian
-layout, and prints PASS or FAIL for each. Start it on the English (ABC) layout
-with Ukrainian-PC installed, and don't type until it finishes.
-
-## Release
-
-Set these up by hand before the first tag:
-
-1. In the GitHub repository, open **Settings**, then **Environments**, and create
-   `pypi`. Add yourself as a required reviewer. Leave **Prevent self-review** off,
-   so you can approve runs you start. Limit deployment tags to `v*`.
-2. In your PyPI account's **Publishing** page, add a pending trusted publisher:
-
-   | Field | Value |
-   | --- | --- |
-   | PyPI project | `side-vim` |
-   | GitHub owner | `sprytnyk` |
-   | Repository | `side-vim` |
-   | Workflow | `release.yml` |
-   | Environment | `pypi` |
-
-   A pending publisher creates the project on its first upload. No PyPI token
-   goes into GitHub. See the [PyPI setup guide](https://docs.pypi.org/trusted-publishers/creating-a-project-through-oidc/)
-   and [GitHub approval guide](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/review-deployments).
-
-The project [release skill](https://github.com/sprytnyk/side-vim/blob/main/.claude/skills/release/SKILL.md)
-has the command sequence and approval points.
+See the [changelog](https://github.com/sprytnyk/side-vim/blob/main/CHANGELOG.md)
+for changes in each version.
