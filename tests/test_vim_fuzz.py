@@ -14,12 +14,11 @@ from collections.abc import Iterator
 import pytest
 from PySide6.QtGui import QTextCursor
 from PySide6.QtWidgets import QApplication, QPlainTextEdit
-from qtkeys import cursor_of, plain, put_cursor, send, text_of, type_text
+from qtkeys import cursor_of, plain, put_cursor, send, start_vim, text_of, type_text
 from test_motions_fuzz import CHARS, delete, random_lines, whole
 
-import side_vim.vim as vim_module
-from side_vim import Mode, VimMode
-from side_vim.edits import Register, visual_start
+from side_vim import Mode, Register, VimMode
+from side_vim.edits import visual_start
 from side_vim.motions import (
     MOTIONS,
     Line,
@@ -67,8 +66,7 @@ def as_text(lines: list[tuple[str, ...]]) -> str:
 def test_motions_match_the_model(editor: QPlainTextEdit, seed: int) -> None:
     rng = random.Random(seed)
     lines = random_lines(rng)
-    editor.setPlainText(as_text(lines))
-    vim = VimMode(editor)
+    vim = start_vim(editor, as_text(lines))
     motions = sorted(MOTIONS)
     # the column j and k aim for stays while the cursor stays where vim put it
     want: int | None = None
@@ -123,10 +121,8 @@ def test_insert_commands_match_the_model(editor: QPlainTextEdit, seed: int) -> N
     rng = random.Random(1000 + seed)
     for _ in range(8):
         lines = random_lines(rng)
-        editor.setPlainText(as_text(lines))
-        vim = VimMode(editor)
         pos = random_pos(rng, lines)
-        put_cursor(editor, pos)
+        vim = start_vim(editor, as_text(lines), pos.line, pos.col)
         command = rng.choice("iaIAoO")
         count = rng.choice((1, 1, 2, 3))
         typed = [rng.choice(CHARS) for _ in range(rng.randint(0, 3))]
@@ -226,15 +222,13 @@ def test_operators_match_the_model(editor: QPlainTextEdit, seed: int) -> None:
     motions = [*sorted(MOTIONS), LINE]
     for _ in range(25):
         lines = random_lines(rng)
-        editor.setPlainText(as_text(lines))
-        vim = VimMode(editor)
         pos = random_pos(rng, lines)
-        put_cursor(editor, pos)
+        vim = start_vim(editor, as_text(lines), pos.line, pos.col)
         op = rng.choice("dcy")
         motion = rng.choice(motions)
         count = None if motion == "0" else rng.choice((None, 2, 3))
         typed = [rng.choice(CHARS) for _ in range(rng.randint(0, 2))] if op == "c" else []
-        vim_module._register = Register("before", linewise=False)
+        vim.registers.write(Register("before", linewise=False))
 
         keys = f"{count or ''}{op}{op if motion == LINE else motion}"
         send(editor, keys)
@@ -253,7 +247,7 @@ def test_operators_match_the_model(editor: QPlainTextEdit, seed: int) -> None:
         assert text_of(editor) == text, what
         assert whole(text_of(editor)), what
         assert cursor_of(editor) == cursor, what
-        assert vim_module._register == (register or Register("before", linewise=False)), what
+        assert vim.registers.read() == (register or Register("before", linewise=False)), what
         assert vim.mode is Mode.NORMAL, what
         if text != as_text(lines):
             send(editor, "u")
@@ -298,12 +292,10 @@ def test_paste_matches_the_model(editor: QPlainTextEdit, seed: int) -> None:
     rng = random.Random(3000 + seed)
     for _ in range(15):
         lines = random_lines(rng)
-        editor.setPlainText(as_text(lines))
-        vim = VimMode(editor)
         pos = random_pos(rng, lines)
-        put_cursor(editor, pos)
+        vim = start_vim(editor, as_text(lines), pos.line, pos.col)
         register = random_register(rng)
-        vim_module._register = register
+        vim.registers.write(register)
         after = rng.random() < 0.5
         count = rng.choice((1, 1, 2, 3))
         keys = f"{count if count > 1 else ''}{'p' if after else 'P'}"
@@ -313,7 +305,7 @@ def test_paste_matches_the_model(editor: QPlainTextEdit, seed: int) -> None:
         assert text_of(editor) == text, what
         assert whole(text_of(editor)), what
         assert cursor_of(editor) == cursor, what
-        assert vim_module._register == register
+        assert vim.registers.read() == register
         send(editor, "u")
         assert text_of(editor) == as_text(lines), what
         vim.detach()
@@ -353,9 +345,8 @@ def test_undo_and_redo_walk_every_step(editor: QPlainTextEdit, seed: int) -> Non
     Ctrl+R forward again; so does the document's own undo and redo."""
     rng = random.Random(4000 + seed)
     lines = random_lines(rng)
-    editor.setPlainText(as_text(lines))
-    vim = VimMode(editor)
-    vim_module._register = random_register(rng)
+    vim = start_vim(editor, as_text(lines))
+    vim.registers.write(random_register(rng))
     states = [text_of(editor)]
     done: list[list[str]] = []
     split_by_qt = False
@@ -488,10 +479,8 @@ def test_visual_mode_matches_the_model(editor: QPlainTextEdit, seed: int) -> Non
     motions = sorted(MOTIONS)
     for _ in range(10):
         lines = random_lines(rng)
-        editor.setPlainText(as_text(lines))
-        vim = VimMode(editor)
         pos = random_pos(rng, lines)
-        put_cursor(editor, pos)
+        vim = start_vim(editor, as_text(lines), pos.line, pos.col)
         linewise = rng.random() < 0.3
         send(editor, "V" if linewise else "v")
         anchor = end = pos
@@ -520,7 +509,7 @@ def test_visual_mode_matches_the_model(editor: QPlainTextEdit, seed: int) -> Non
 
         op = rng.choice(["d", "x", "y", "c", "p", "p", "<Esc>"])
         register = random_register(rng)
-        vim_module._register = register
+        vim.registers.write(register)
         count = rng.choice((1, 1, 2)) if op == "p" else 1
         typed = [rng.choice(CHARS) for _ in range(rng.randint(0, 2))] if op == "c" else []
         send(editor, f"{count if count > 1 else ''}{op}")
@@ -544,7 +533,7 @@ def test_visual_mode_matches_the_model(editor: QPlainTextEdit, seed: int) -> Non
         assert text_of(editor) == text, what
         assert whole(text_of(editor)), what
         assert cursor_of(editor) == cursor, what
-        assert vim_module._register == after, what
+        assert vim.registers.read() == after, what
         if text != as_text(lines):
             send(editor, "u")
             assert text_of(editor) == as_text(lines), what
@@ -564,9 +553,8 @@ def test_new_text_from_the_app_in_visual_mode(
     motions = sorted(MOTIONS)
     for _ in range(SAMPLES):
         lines = random_lines(rng)
-        editor.setPlainText(as_text(lines))
-        vim = VimMode(editor)
-        put_cursor(editor, random_pos(rng, lines))
+        pos = random_pos(rng, lines)
+        vim = start_vim(editor, as_text(lines), pos.line, pos.col)
         keys = [rng.choice("vV")] + [rng.choice(motions) for _ in range(rng.randint(0, 3))]
         keys += ["o"] if rng.random() < 0.3 else []
         send(editor, "".join(keys))
@@ -593,8 +581,7 @@ def test_a_selection_made_outside_vim_is_kept(editor: QPlainTextEdit, seed: int)
     rng = random.Random(6000 + seed)
     for _ in range(10):
         lines = random_lines(rng)
-        editor.setPlainText(as_text(lines))
-        vim = VimMode(editor)
+        vim = start_vim(editor, as_text(lines))
         send(editor, "v")
         qt = Lines(["".join(line) for line in lines])
         edges = sorted(
@@ -614,7 +601,7 @@ def test_a_selection_made_outside_vim_is_kept(editor: QPlainTextEdit, seed: int)
         assert (after.anchor(), after.position()) == (a, b), what
         selected = plain(after.selectedText())
         send(editor, "y")
-        assert vim_module._register == Register(selected, linewise=False), what
+        assert vim.registers.read() == Register(selected, linewise=False), what
         vim.detach()
 
 
@@ -636,17 +623,15 @@ def test_n_and_n_match_the_model(editor: QPlainTextEdit, seed: int) -> None:
     rng = random.Random(7000 + seed)
     for _ in range(10):
         lines = random_lines(rng)
-        editor.setPlainText(as_text(lines))
-        vim = VimMode(editor)
         pattern = random_pattern(rng, lines)
         forward = rng.random() < 0.7
         pos = random_pos(rng, lines)
-        put_cursor(editor, pos)
-        found = search(lines, pos, [split_clusters(p) for p in pattern.split("\n")], forward)
+        vim = start_vim(editor, as_text(lines), pos.line, pos.col)
+        parts = [split_clusters(part) for part in pattern.split("\n")]
+        found = search(lines, pos, parts, forward)
         vim.set_search(pattern, forward)
         assert cursor_of(editor) == (found or pos), (lines, pattern, forward, pos)
         put_cursor(editor, random_pos(rng, lines))
-        parts = [split_clusters(part) for part in pattern.split("\n")]
         for _ in range(4):
             pos = cursor_of(editor)
             key = rng.choice(["n", "N", "2n", "3N"])
@@ -671,9 +656,8 @@ def test_scrolling_matches_the_model(editor: QPlainTextEdit, seed: int) -> None:
     keys = sorted(SCROLL_KEYS)
     for _ in range(4):
         lines = long_lines(rng)
-        editor.setPlainText(as_text(lines))
-        vim = VimMode(editor)
-        put_cursor(editor, random_pos(rng, lines))
+        pos = random_pos(rng, lines)
+        vim = start_vim(editor, as_text(lines), pos.line, pos.col)
         want: int | None = None
         amount: int | None = None
         for _ in range(10):

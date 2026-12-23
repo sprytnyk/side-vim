@@ -12,13 +12,9 @@ from PySide6.QtGui import QInputMethodEvent, QKeyEvent
 from PySide6.QtWidgets import QApplication, QPlainTextEdit, QVBoxLayout, QWidget
 from qtkeys import cursor_of, send, start_vim, text_of
 
-import side_vim.vim as vim_module
-from side_vim import Mode
-from side_vim.edits import Register
+from side_vim import Mode, Register
 from side_vim.keys import control_modifier
 from side_vim.motions import Pos
-
-pytestmark = pytest.mark.usefixtures("empty_register")
 
 FAMILY = "\U0001f468\u200d\U0001f469\u200d\U0001f467"
 UA = "\U0001f1fa\U0001f1e6"
@@ -69,7 +65,7 @@ def test_r(
     assert text_of(editor) == expected
     assert cursor_of(editor) == Pos(*cursor)
     assert vim.mode is Mode.NORMAL
-    assert vim_module._register == Register()
+    assert vim.registers.read() == Register()
 
 
 def test_visual_r_with_a_carriage_return_keeps_the_selection(editor: QPlainTextEdit) -> None:

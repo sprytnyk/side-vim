@@ -5,11 +5,9 @@ from collections.abc import Iterator
 import pytest
 from casefiles import load_cases
 from PySide6.QtWidgets import QApplication, QPlainTextEdit
-from qtkeys import cursor_of, put_cursor, send, text_of
+from qtkeys import cursor_of, put_cursor, send, start_vim, text_of
 
-import side_vim.vim as vim_module
-from side_vim import Mode, VimMode
-from side_vim.edits import Register
+from side_vim import Mode, Register
 from side_vim.motions import Pos
 
 # Qt can't scroll past the last full page, so scroll cases that start lower run
@@ -22,7 +20,7 @@ CASES = [
 
 
 @pytest.fixture
-def editor(qapp: QApplication, empty_register: None) -> Iterator[QPlainTextEdit]:
+def editor(qapp: QApplication) -> Iterator[QPlainTextEdit]:
     editor = QPlainTextEdit()
     editor.setTabStopDistance(editor.fontMetrics().horizontalAdvance(" ") * 8)
     editor.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
@@ -35,9 +33,7 @@ def editor(qapp: QApplication, empty_register: None) -> Iterator[QPlainTextEdit]
 
 @pytest.mark.parametrize("case", CASES, ids=[c["id"] for c in CASES])
 def test_parity(editor: QPlainTextEdit, case: dict) -> None:
-    editor.setPlainText(case["text"])
-    vim = VimMode(editor)
-    put_cursor(editor, Pos(*case["cursor"]))
+    vim = start_vim(editor, case["text"], *case["cursor"])
     if "height" in case:
         height = case["height"]
         editor.resize(
@@ -55,7 +51,7 @@ def test_parity(editor: QPlainTextEdit, case: dict) -> None:
     expected = case["expected"]
     assert text_of(editor) == expected["text"]
     assert cursor_of(editor) == Pos(*expected["cursor"])
-    assert vim_module._register == Register(*expected["register"])
+    assert vim.registers.read() == Register(*expected["register"])
     assert vim.mode is Mode.NORMAL
     if "top" in expected:
         # Qt stops with the last line at the bottom; vim can put it at the top.

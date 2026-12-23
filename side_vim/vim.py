@@ -82,6 +82,7 @@ from side_vim.unicode import switch_case
 VISUAL_MODES = frozenset({Mode.VISUAL, Mode.VISUAL_LINE})
 
 KEEP_ANCHOR = QTextCursor.MoveMode.KeepAnchor
+LINEWISE_PROPERTY = "side_vim_linewise"
 
 # Qt's own keys that change the text, like Ctrl+V. Outside Insert mode they do nothing,
 # so only vim's commands edit there.
@@ -98,8 +99,33 @@ QT_EDIT_KEYS = (
 DRAWS_CURSOR = Qt.TextInteractionFlag.TextEditable | Qt.TextInteractionFlag.TextSelectableByKeyboard
 
 
-# The unnamed register is shared by all editors, so yanks paste between them.
-_register = Register()
+class RegisterStore:
+    def __init__(self) -> None:
+        self._value = Register()
+
+    def write(self, value: Register, *, clipboard: bool = False) -> None:
+        self._value = value
+        if clipboard:
+            system = QGuiApplication.clipboard()
+            system.setText(value.text)
+            data = system.mimeData()
+            if data is not None:
+                data.setProperty(LINEWISE_PROPERTY, value.linewise)
+
+    def read(self, *, clipboard: bool = False) -> Register:
+        if not clipboard:
+            return self._value
+        data = QGuiApplication.clipboard().mimeData()
+        if data is None:
+            return Register()
+        text = data.text().replace("\r\n", "\n")
+        linewise = data.property(LINEWISE_PROPERTY)
+        if linewise is None:
+            linewise = text.endswith("\n")
+        return Register(text, linewise)
+
+
+_default_registers = RegisterStore()
 
 
 def takes_nothing(r: Range, no_lines: bool) -> bool:
@@ -178,8 +204,9 @@ class VimMode(QObject):
     _busy = False
     _insert: _Insert | None = None
 
-    def __init__(self, editor: QPlainTextEdit) -> None:
+    def __init__(self, editor: QPlainTextEdit, *, registers: RegisterStore | None = None) -> None:
         super().__init__(editor)
+        self.registers = _default_registers if registers is None else registers
         self.clipboard = False
         self.escape_hook: Callable[[], bool] | None = None
         self.search_hook: Callable[[bool], None] | None = None
@@ -1075,7 +1102,7 @@ class VimMode(QObject):
         selection goes into the register. Whole lines put in part of a line go on lines
         of their own; part of a line put over whole lines becomes a line."""
         count = command.count or 1
-        register = self._read_register()
+        register = self.registers.read(clipboard=self.clipboard)
         lines, r, start = self._visual_range()
         no_lines = self._has_no_lines(lines)
         empty = takes_nothing(r, no_lines)
@@ -1117,7 +1144,7 @@ class VimMode(QObject):
             self._put(lines, self._from_qt(lines, begin + utf16_len(chunk) - 1))
 
     def _paste(self, command: Command) -> None:
-        register = self._read_register()
+        register = self.registers.read(clipboard=self.clipboard)
         if not register.text:
             return
         count = command.count or 1
@@ -1181,20 +1208,7 @@ class VimMode(QObject):
         self._put(lines, self._from_qt(lines, start + utf16_len(joined[:at])))
 
     def _store(self, text: str, linewise: bool) -> None:
-        global _register
-        _register = Register(text, linewise)
-        if self.clipboard:
-            QGuiApplication.clipboard().setText(text)
-
-    def _read_register(self) -> Register:
-        """What p pastes. From the clipboard: if it still holds our last yank, that
-        yank's kind; otherwise whole lines if the text ends in a newline."""
-        if not self.clipboard:
-            return _register
-        text = QGuiApplication.clipboard().text().replace("\r\n", "\n")
-        if text == _register.text:
-            return _register
-        return Register(text, linewise=text.endswith("\n"))
+        self.registers.write(Register(text, linewise), clipboard=self.clipboard)
 
     def _check_synced(self) -> None:
         """Forget where `u` goes if the document changed without vim, since its undo

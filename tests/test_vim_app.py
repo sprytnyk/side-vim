@@ -28,14 +28,10 @@ from PySide6.QtWidgets import (
 )
 from qtkeys import cursor_of, plain, put_cursor, send, start_vim, text_of, type_text
 
-import side_vim.vim as vim_module
-from side_vim import UKRAINIAN, Mode, VimMode
-from side_vim.edits import Register
+from side_vim import UKRAINIAN, Mode, Register, VimMode
 from side_vim.keys import IS_MAC, control_modifier
 from side_vim.motions import Pos
 from side_vim.parser import NORMAL_ACTIONS, OPERATORS, VISUAL_ACTIONS
-
-pytestmark = pytest.mark.usefixtures("empty_register")
 
 T = "foo bar foo\nbaz foo\nfoo"
 FAMILY = "\U0001f468‍\U0001f469‍\U0001f467"
@@ -127,7 +123,7 @@ def test_n_in_visual_mode_moves_the_end(editor: QPlainTextEdit) -> None:
     assert vim.mode is Mode.VISUAL
     assert plain(editor.textCursor().selectedText()) == "oo bar f"
     send(editor, "Ny")
-    assert vim_module._register == Register("fo", linewise=False)
+    assert vim.registers.read() == Register("fo", linewise=False)
 
 
 def test_search_keys_call_the_hook(editor: QPlainTextEdit) -> None:
@@ -274,7 +270,7 @@ def test_every_command_has_a_handler(editor: QPlainTextEdit) -> None:
 def test_a_read_only_editor_doesnt_edit(editor: QPlainTextEdit, keys: str) -> None:
     editor.setReadOnly(True)
     vim = start_vim(editor, "abc def\nghi", 0, 1)
-    vim_module._register = Register("reg", linewise=False)
+    vim.registers.write(Register("reg", linewise=False))
     send(editor, keys)
     assert text_of(editor) == "abc def\nghi"
     assert vim.mode in (Mode.NORMAL, Mode.VISUAL, Mode.VISUAL_LINE)
@@ -286,9 +282,9 @@ def test_a_read_only_editor_moves_selects_and_yanks(editor: QPlainTextEdit) -> N
     send(editor, "w")
     assert cursor_of(editor) == Pos(0, 4)
     send(editor, "yw")
-    assert vim_module._register == Register("def", linewise=False)
+    assert vim.registers.read() == Register("def", linewise=False)
     send(editor, "vjy")  # j goes past the end of the short last line
-    assert vim_module._register == Register("def\nghi", linewise=False)
+    assert vim.registers.read() == Register("def\nghi", linewise=False)
     vim.set_search("gh")
     assert cursor_of(editor) == Pos(1, 0)
     send(editor, "u<C-r>")
@@ -298,11 +294,11 @@ def test_a_read_only_editor_moves_selects_and_yanks(editor: QPlainTextEdit) -> N
 def test_a_read_only_editor_swaps_the_ends_of_the_selection(editor: QPlainTextEdit) -> None:
     # Visual mode's o isn't Normal mode's o, which opens a line
     editor.setReadOnly(True)
-    start_vim(editor, "abc def", 0, 1)
+    vim = start_vim(editor, "abc def", 0, 1)
     send(editor, "vllo")
     assert cursor_of(editor) == Pos(0, 1)
     send(editor, "y")
-    assert vim_module._register == Register("bc ", linewise=False)
+    assert vim.registers.read() == Register("bc ", linewise=False)
 
 
 def test_a_read_only_editor_shows_vims_cursor(editor: QPlainTextEdit) -> None:
@@ -344,7 +340,7 @@ def test_the_ukrainian_layout_types_vim_keys(editor: QPlainTextEdit) -> None:
     assert text_of(editor) == "abc Жghi"
     send(editor, "0мдн")  # v l y
     assert vim.mode is Mode.NORMAL
-    assert vim_module._register == Register("ab", linewise=False)
+    assert vim.registers.read() == Register("ab", linewise=False)
 
 
 def test_the_layout_map_can_be_changed(editor: QPlainTextEdit) -> None:

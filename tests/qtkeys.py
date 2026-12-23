@@ -5,7 +5,7 @@ from PySide6.QtGui import QKeyEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QPlainTextEdit, QWidget
 
-from side_vim import VimMode
+from side_vim import RegisterStore, VimMode
 from side_vim.keys import control_modifier
 from side_vim.motions import Pos
 from side_vim.notation import tokens
@@ -89,6 +89,6 @@ def put_cursor(editor: QPlainTextEdit, pos: Pos) -> None:
 
 def start_vim(editor: QPlainTextEdit, text: str, line: int = 0, col: int = 0) -> VimMode:
     editor.setPlainText(text)
-    vim = VimMode(editor)
+    vim = VimMode(editor, registers=RegisterStore())
     put_cursor(editor, Pos(line, col))
     return vim

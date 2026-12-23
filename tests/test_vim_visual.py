@@ -18,14 +18,10 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QPlainTextEdit, QVBoxLayout, QWidget
 from qtkeys import cursor_of, plain, send, start_vim, text_of
 
-import side_vim.vim as vim_module
-from side_vim import Mode, VimMode
+from side_vim import Mode, Register, VimMode
 from side_vim.caret import char_width
-from side_vim.edits import Register
 from side_vim.motions import Pos
 from side_vim.text import Lines
-
-pytestmark = pytest.mark.usefixtures("empty_register")
 
 T = "ab cd ef\n  gh ij\nkl"
 FAMILY = "\U0001f468\u200d\U0001f469\u200d\U0001f467"
@@ -66,7 +62,7 @@ def test_whole_characters(
     run(editor, keys)
     assert text_of(editor) == expected
     assert cursor_of(editor) == Pos(*cursor)
-    assert vim_module._register == Register(*register)
+    assert vim.registers.read() == Register(*register)
     assert vim.mode is Mode.NORMAL
 
 
@@ -90,12 +86,12 @@ def test_whole_characters(
 def test_the_editor_selects_what_vim_does(editor: QPlainTextEdit, keys: str, selected: str) -> None:
     """The editor's own selection holds the Visual selection, so the app's copy copies
     it. Whole lines leave out the last line break."""
-    start_vim(editor, T, 0, 1)
+    vim = start_vim(editor, T, 0, 1)
     send(editor, keys)
     assert plain(editor.textCursor().selectedText()) == selected
     linewise = keys.startswith("V") or "V" in keys
     send(editor, "y")
-    assert vim_module._register == Register(selected + "\n" if linewise else selected, linewise)
+    assert vim.registers.read() == Register(selected + "\n" if linewise else selected, linewise)
 
 
 def test_an_empty_last_line_selects_nothing(editor: QPlainTextEdit) -> None:
@@ -193,7 +189,7 @@ def test_counts_and_pending_keys(editor: QPlainTextEdit) -> None:
     assert shown == ["2", "", "2", "2g", ""]
     assert vim.mode is Mode.VISUAL
     send(editor, "y")
-    assert vim_module._register == Register("ab cd ef\n  g", linewise=False)
+    assert vim.registers.read() == Register("ab cd ef\n  g", linewise=False)
 
 
 class Window(QWidget):
@@ -269,7 +265,7 @@ def test_a_drag_starts_visual_mode(
     assert plain(editor.textCursor().selectedText()) == selected
     assert caret_of(vim) == caret_rect(editor, cursor)
     send(editor, "y")
-    assert vim_module._register == Register(selected, linewise=False)
+    assert vim.registers.read() == Register(selected, linewise=False)
     send(editor, "v")
     assert caret_of(vim) == caret_rect(editor, min(a, b))
 
@@ -320,7 +316,7 @@ def test_the_app_changing_text_elsewhere_keeps_the_selection(editor: QPlainTextE
     assert editor.textCursor().selectedText() == "gh"
     assert caret_of(vim) == caret_rect(editor, Pos(2, 3))
     send(editor, "y")
-    assert vim_module._register == Register("gh", linewise=False)
+    assert vim.registers.read() == Register("gh", linewise=False)
 
 
 @pytest.mark.parametrize("keys", ["v", "vl", "vh", "V", "Vj", "vjo"])
@@ -389,8 +385,8 @@ def test_turning_vim_off_in_visual_mode(editor: QPlainTextEdit) -> None:
     ["vjd", "Vjd", "vjcXY<Esc>", "VcXY<Esc>", "vlp", "Vp", "vjp", "Vjp", "vx"],
 )
 def test_each_visual_command_is_one_undo_step(editor: QPlainTextEdit, keys: str) -> None:
-    start_vim(editor, T, 0, 1)
-    vim_module._register = Register("reg\n", linewise=True) if "V" in keys else Register("r")
+    vim = start_vim(editor, T, 0, 1)
+    vim.registers.write(Register("reg\n", linewise=True) if "V" in keys else Register("r"))
     send(editor, keys)
     assert text_of(editor) != T
     after = text_of(editor)
@@ -509,11 +505,14 @@ for _ in range(8):
         for y in range(round(rect.top() * ratio), round(rect.bottom() * ratio))
     )
     seen.add(column)
+vim.clipboard = True
+QTest.keyClick(editor, "y")
+assert app.clipboard().text() == "abcdef\\n"
 print(ratio, len(seen))
 """
 
 
-def test_no_editor_cursor_on_a_scaled_screen(qapp: QApplication) -> None:
+def test_visual_cursor_and_quit_after_yank_on_a_scaled_screen(qapp: QApplication) -> None:
     """At 150%, Qt draws a cursor of width 0 as a thin line. Nothing may blink at
     the end of the selection, where the editor's cursor is."""
     env = {**os.environ, "QT_SCALE_FACTOR": "1.5", "QT_QPA_PLATFORM": "offscreen"}

@@ -12,12 +12,8 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QPlainTextDocumentLayout, QPlainTextEdit
 from qtkeys import cursor_of, send, start_vim, text_of
 
-import side_vim.vim as vim_module
-from side_vim import Mode, VimMode
-from side_vim.edits import Register
+from side_vim import Mode, Register, RegisterStore, VimMode
 from side_vim.motions import Pos
-
-pytestmark = pytest.mark.usefixtures("empty_register")
 
 SMILE = "\U0001f600"
 FAMILY = "\U0001f468\u200d\U0001f469\u200d\U0001f467"
@@ -255,18 +251,69 @@ def test_the_register_is_shared_by_editors(qapp: QApplication) -> None:
     assert all(vim.mode is Mode.NORMAL for vim in vims)
 
 
+def test_editors_can_share_a_private_register(qapp: QApplication) -> None:
+    a, b, c = QPlainTextEdit("one"), QPlainTextEdit("two"), QPlainTextEdit("three")
+    shared = RegisterStore()
+    first = VimMode(a, registers=shared)
+    second = VimMode(b, registers=shared)
+    third = VimMode(c, registers=RegisterStore())
+    send(a, "yy")
+    send(c, "yl")
+    send(b, "p")
+    send(c, "p")
+    assert text_of(b) == "two\none"
+    assert text_of(c) == "tthree"
+    assert first.registers is second.registers
+    assert third.registers is not shared
+
+
+def test_clipboard_setting_stays_with_the_editor(qapp: QApplication) -> None:
+    a, b = QPlainTextEdit("first"), QPlainTextEdit("second")
+    shared = RegisterStore()
+    first = VimMode(a, registers=shared)
+    second = VimMode(b, registers=shared)
+    first.clipboard = True
+    send(a, "yy")
+    QGuiApplication.clipboard().setText("other")
+    send(b, "p")
+    assert not second.clipboard
+    assert text_of(b) == "second\nfirst"
+    send(a, "P")
+    assert text_of(a) == "otherfirst"
+
+
+@pytest.mark.parametrize(("keys", "expected"), [("v$y", "ax\nb"), ("yy", "ab\nx")])
+def test_clipboard_keeps_the_yank_kind_across_stores(
+    qapp: QApplication, keys: str, expected: str
+) -> None:
+    a, b = QPlainTextEdit("x\ny"), QPlainTextEdit("ab")
+    first = VimMode(a, registers=RegisterStore())
+    second = VimMode(b, registers=RegisterStore())
+    first.clipboard = second.clipboard = True
+    previous = Register("x\n", linewise=keys != "yy")
+    second.registers.write(previous)
+    send(a, keys)
+    assert QGuiApplication.clipboard().text() == "x\n"
+    assert second.registers.read(clipboard=True) == first.registers.read()
+    send(b, "p")
+    assert text_of(b) == expected
+    assert second.registers.read() == previous
+    send(b, "u")
+    assert text_of(b) == "ab"
+
+
 def test_operators_fill_the_register(editor: QPlainTextEdit) -> None:
-    start_vim(editor, "foo bar\nbaz", 0, 4)
+    vim = start_vim(editor, "foo bar\nbaz", 0, 4)
     send(editor, "yw")
-    assert vim_module._register == Register("bar", linewise=False)
+    assert vim.registers.read() == Register("bar", linewise=False)
     send(editor, "yy")
-    assert vim_module._register == Register("foo bar\n", linewise=True)
+    assert vim.registers.read() == Register("foo bar\n", linewise=True)
     send(editor, "x")
-    assert vim_module._register == Register("b", linewise=False)
+    assert vim.registers.read() == Register("b", linewise=False)
     send(editor, "2dd")
-    assert vim_module._register == Register("foo ar\nbaz\n", linewise=True)
+    assert vim.registers.read() == Register("foo ar\nbaz\n", linewise=True)
     send(editor, "cwx<Esc>")  # an empty line: nothing to delete
-    assert vim_module._register == Register("foo ar\nbaz\n", linewise=True)
+    assert vim.registers.read() == Register("foo ar\nbaz\n", linewise=True)
 
 
 def test_clipboard(editor: QPlainTextEdit) -> None:
@@ -298,10 +345,11 @@ def test_clipboard_keeps_the_kind_of_our_own_yank(editor: QPlainTextEdit) -> Non
     send(editor, "yj")  # whole lines
     send(editor, "y2w")  # part of lines, yet it ends at a line end
     assert QGuiApplication.clipboard().text() == "b\ncd"
-    vim_module._register = Register("x\n", linewise=False)
-    QGuiApplication.clipboard().setText("x\n")
+    vim.registers.write(Register("x\n", linewise=False), clipboard=True)
     send(editor, "Gp")
     assert text_of(editor) == "ab\ncd\nex\nf"
+    QGuiApplication.clipboard().setText("x\n")
+    assert vim.registers.read(clipboard=True) == Register("x\n", linewise=True)
 
 
 def test_clipboard_off_pastes_the_register(editor: QPlainTextEdit) -> None:

@@ -12,9 +12,6 @@ import shiboken6
 from PySide6.QtCore import QEvent, QMessageLogContext, QtMsgType, qInstallMessageHandler
 from PySide6.QtWidgets import QApplication, QPlainTextEdit
 
-import side_vim.vim as vim_module
-from side_vim.edits import Register
-
 
 @pytest.fixture(scope="session")
 def home(tmp_path_factory: pytest.TempPathFactory) -> Path:
@@ -67,13 +64,6 @@ def qt_errors(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[str]]:
     previous = qInstallMessageHandler(on_message)
     yield found
     qInstallMessageHandler(previous)
-
-
-@pytest.fixture
-def empty_register() -> Iterator[None]:
-    vim_module._register = Register()
-    yield
-    vim_module._register = Register()
 
 
 @pytest.fixture
