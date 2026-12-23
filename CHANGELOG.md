@@ -2,13 +2,11 @@
 
 ## 0.4.2 - 2026-12-24
 
-The 0.4.1 release stopped before publication.
-
 ### Changes
 
 - Split `VimMode` into smaller parts and group the code into `core`, `editor`
   and `text` packages. Existing imports and Vim key bindings stay the same.
-- Tell Ruff to group the old import paths with the rest of `side_vim`.
+- Mark `side_vim` as a first-party package in Ruff.
 
 ## 0.4.0 - 2026-12-23
 
