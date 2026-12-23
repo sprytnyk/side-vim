@@ -94,6 +94,9 @@ Import `Mode` from `side_vim` to compare `vim.mode` with `Mode.NORMAL`,
 | `vim.set_enabled(False)` | Restore the plain editor. Pass `True` to resume in Normal mode. Read the state with `vim.enabled`. |
 | `vim.detach()` | Remove Vim permanently from this editor. |
 
+If a `mode_changed` callback switches documents, reloads the text or changes
+the lines being edited, side-vim cancels the edit.
+
 Moving focus to another widget clears pending keys. Opening a menu or switching
 apps keeps them. Move focus before a hook returns so the new widget receives
 any remaining text from the input method.

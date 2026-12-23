@@ -26,3 +26,35 @@ separate tests because Vim's default Insert-mode behavior differs.
 Qt stops scrolling with the last line at the bottom. Vim can put it at the top.
 The editor tests limit the expected top line to Qt's range. Cases that start
 beyond that range run only in the scrolling unit tests.
+
+## Vim 9.1 checks with two windows or a mode callback
+
+The single-window recorder skips these checks. The Qt tests use results
+from Vim 9.1.
+
+### Undo in two windows
+
+To reproduce `test_shared_undo_matches_vim_9_1` in Vim, follow these steps.
+
+1. Open the four test lines and run `:split` to show the buffer in two windows.
+2. In the first window, start in column four of the starting line. Type the
+   preparation keys, return to that position and make the edit.
+3. In the second window, undo the edit. Move to column one of the target
+   line and make the same edit.
+4. Return to the first window, undo and press `x`.
+
+In all 120 cases, undo moved the cursor to the first character of the
+target line and `x` deleted that character.
+
+### Read-only buffer on leaving Visual mode
+
+To reproduce `test_read_only_callback_allows_cleanup_and_yank`, run
+`:autocmd ModeChanged v:n setlocal nomodifiable` in an interactive Vim session.
+For each row, start on the first character of a fresh buffer containing
+`abc`. Set the unnamed register to `keep`. Type the keys and check that
+Vim has set `nomodifiable`. Run `:setlocal modifiable` before the final `x`.
+
+| Keys | Cursor | Unnamed register | Text after `x` |
+| --- | --- | --- | --- |
+| `vl<Esc>` | `b` | `keep` | `ac` |
+| `vly` | `a` | `ab` | `bc` |

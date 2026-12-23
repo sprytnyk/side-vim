@@ -17,6 +17,8 @@ from PySide6.QtGui import (
     QRegion,
     QShortcut,
     QSyntaxHighlighter,
+    QTextCharFormat,
+    QTextCursor,
     QTextDocument,
 )
 from PySide6.QtTest import QTest
@@ -470,6 +472,29 @@ class Highlighter(QSyntaxHighlighter):
         pass
 
 
+@pytest.mark.parametrize(
+    ("keys", "expected", "undo_col"),
+    [("$ax", "pay tehx", 6), ("0ix", "xpay teh", 0), ("wix", "pay xteh", 4)],
+)
+def test_rehighlight_on_mode_change_keeps_insert_mode(
+    editor: QPlainTextEdit, qt_errors: list[str], keys: str, expected: str, undo_col: int
+) -> None:
+    vim = start_vim(editor, "pay teh")
+    highlighter = Highlighter(editor.document())
+    vim.mode_changed.connect(lambda mode: highlighter.rehighlightBlock(editor.textCursor().block()))
+
+    send(editor, keys)
+    assert text_of(editor) == expected
+    assert vim.mode is Mode.INSERT
+    send(editor, "<Esc>")
+    assert vim.mode is Mode.NORMAL
+    assert cursor_of(editor) == Pos(0, expected.index("x"))
+    send(editor, "u")
+    assert text_of(editor) == "pay teh"
+    assert cursor_of(editor) == Pos(0, undo_col)
+    assert qt_errors == []
+
+
 def test_rehighlight_between_commands_preserves_undo_and_redo(editor: QPlainTextEdit) -> None:
     vim = start_vim(editor, "pay teh")
     highlighter = Highlighter(editor.document())
@@ -485,6 +510,22 @@ def test_rehighlight_between_commands_preserves_undo_and_redo(editor: QPlainText
     assert vim.mode is Mode.NORMAL
 
 
+@pytest.mark.parametrize("highlight", [True, False])
+def test_visual_mode_does_not_read_the_whole_document(
+    editor: QPlainTextEdit, monkeypatch: pytest.MonkeyPatch, highlight: bool
+) -> None:
+    vim = start_vim(editor, "pay teh\n" * 1000)
+    document = editor.document()
+    if highlight:
+        highlighter = Highlighter(document)
+        vim.mode_changed.connect(lambda mode: highlighter.rehighlightBlock(document.firstBlock()))
+    read = Mock(wraps=document.toRawText)
+    monkeypatch.setattr(document, "toRawText", read)
+    send(editor, "vV<Esc>")
+    assert vim.mode is Mode.NORMAL
+    read.assert_not_called()
+
+
 @pytest.mark.parametrize("keys", ["i<Esc>", "iword<Esc>", "o<Esc>"])
 def test_first_insert_does_not_copy_the_document(
     editor: QPlainTextEdit, monkeypatch: pytest.MonkeyPatch, keys: str
@@ -498,6 +539,66 @@ def test_first_insert_does_not_copy_the_document(
     assert vim.mode is Mode.NORMAL
     send(editor, "u")
     assert editor.toPlainText() == "abc\n" * 1000
+
+
+def underline_document(document: QTextDocument) -> None:
+    cursor = QTextCursor(document)
+    cursor.select(QTextCursor.SelectionType.Document)
+    mark = QTextCharFormat()
+    mark.setFontUnderline(True)
+    cursor.mergeCharFormat(mark)
+
+
+@pytest.mark.parametrize("history", ["on", "off", "limited"])
+@pytest.mark.parametrize(
+    ("keys", "expected", "mode"),
+    [
+        ("$ax", "pay tehx", Mode.INSERT),
+        ("0ix", "xpay teh", Mode.INSERT),
+        ("wved", "pay ", Mode.NORMAL),
+    ],
+)
+def test_format_change_during_mode_change_allows_edit(
+    editor: QPlainTextEdit, qt_errors: list[str], keys: str, expected: str, mode: Mode, history: str
+) -> None:
+    if history == "off":
+        editor.setUndoRedoEnabled(False)
+    elif history == "limited":
+        editor.setMaximumBlockCount(100)
+    vim = start_vim(editor, "pay teh")
+
+    vim.mode_changed.connect(lambda _: underline_document(editor.document()))
+    send(editor, keys)
+    assert text_of(editor) == expected
+    assert vim.mode is mode
+    assert qt_errors == []
+
+
+@pytest.mark.parametrize("redo", [False, True])
+def test_undo_or_redo_format_keeps_visual_delete(editor: QPlainTextEdit, redo: bool) -> None:
+    vim = start_vim(editor, "abc")
+    document = editor.document()
+    underline_document(document)
+    if redo:
+        document.undo()
+    send(editor, "vl")
+    vim.mode_changed.connect(document.redo if redo else document.undo)
+    send(editor, "d")
+    assert text_of(editor) == "c"
+    assert vim.mode is Mode.NORMAL
+
+
+def test_rehighlight_on_mode_change_keeps_visual_delete(
+    editor: QPlainTextEdit, qt_errors: list[str]
+) -> None:
+    vim = start_vim(editor, "pay teh")
+    highlighter = Highlighter(editor.document())
+    vim.mode_changed.connect(highlighter.rehighlight)
+
+    send(editor, "wved")
+    assert text_of(editor) == "pay "
+    assert vim.mode is Mode.NORMAL
+    assert qt_errors == []
 
 
 @pytest.mark.parametrize("keys", ["", "ix", "x", "ix<Esc>"])

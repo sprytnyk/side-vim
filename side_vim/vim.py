@@ -110,6 +110,33 @@ def takes_nothing(r: Range, no_lines: bool) -> bool:
     return no_lines or (not r.linewise and r.start == r.end)
 
 
+class _CommandTarget:
+    def __init__(self, editor: QPlainTextEdit, r: Range | None = None) -> None:
+        self.document = editor.document()
+        if r is None:
+            first = last = editor.textCursor().block()
+        else:
+            first = self.document.findBlockByNumber(r.start.line)
+            last = self.document.findBlockByNumber(r.end.line)
+        self._lines = QTextCursor(first)
+        self._lines.setPosition(last.position() + last.length() - 1, KEEP_ANCHOR)
+        self._before = self._state()
+
+    def _state(self) -> tuple[int, int, int, int, int, str]:
+        cursor = self._lines
+        return (
+            self.document.characterCount(),
+            cursor.anchor(),
+            cursor.position(),
+            cursor.blockNumber(),
+            cursor.block().revision(),
+            cursor.selectedText(),
+        )
+
+    def unchanged(self, editor: QPlainTextEdit) -> bool:
+        return editor.document() is self.document and self._state() == self._before
+
+
 @dataclass
 class _Insert:
     """An insert session, from `i` (or `o`, `cw`, ...) to Esc."""
@@ -425,13 +452,19 @@ class VimMode(QObject):
 
     def _feed(self, token: str) -> bool:
         command = self._parser.feed(token, visual=self._mode in VISUAL_MODES)
-        self._emit_pending()
-        if command is not None:
-            focus = QApplication.focusWidget()
-            self._run(command)
-            is_hook = command.name in (":", "/", "?", WINDOW) or command.name in SPELL
-            return is_hook and QApplication.focusWidget() is not focus
-        return False
+        if command is None:
+            self._emit_pending()
+            return False
+        if self._pending:
+            mode = self._mode
+            target = _CommandTarget(self._editor)
+            self._emit_pending()
+            if not self._can_continue(mode, target):
+                return False
+        focus = QApplication.focusWidget()
+        self._run(command)
+        is_hook = command.name in (":", "/", "?", WINDOW) or command.name in SPELL
+        return is_hook and QApplication.focusWidget() is not focus
 
     def _input_keys(self, text: str) -> None:
         """Text from an input method outside Insert mode, as keys one by one. If one of
@@ -756,24 +789,23 @@ class VimMode(QObject):
     def _operate(self, command: Command) -> None:
         name = command.name
         visual = self._mode in VISUAL_MODES
-        target = self._leave_visual() if visual else self._motion_range(command)
+        target = self._leave_visual(command) if visual else self._motion_range(command)
         if target is None:
             return
         lines, r, start = target
         empty = takes_nothing(r, self._has_no_lines(lines))
-        # vim's empty yank empties the register, an empty delete leaves it alone
-        if not empty or name == "y":
-            self._store(range_text(lines, r), r.linewise)
-        if name == "y":
+        if name == "c":
+            self._change_text(lines, r, start, empty)
+        elif name == "y":
+            if not self._store(lines, r, yank=True):
+                return
             self._put(lines, start)
             self._want = None  # j and k aim for the cursor's column again
         elif name == "d":
-            if not empty:
-                self._delete(lines, r, start)
-            elif visual:
+            if empty and visual:
                 self._put(lines, start)
-        else:
-            self._change_text(lines, r, start, empty)
+            elif not empty and self._store(lines, r):
+                self._delete(lines, r, start)
 
     def _span(self, lines: Lines, r: Range) -> tuple[int, int]:
         if not r.linewise:
@@ -816,7 +848,8 @@ class VimMode(QObject):
             # vim deletes the lines below the first one with the cursor a line down, so
             # that's where its undo puts it back
             start = Pos(start.line + 1, start.col)
-        if not self._begin_insert(start, count=1, open_line=False):
+        change = None if empty else (lines, r)
+        if not self._begin_insert(start, count=1, open_line=False, change=change):
             return
         begin, end = self._span(lines, r)
         if not empty and end > begin:
@@ -881,7 +914,7 @@ class VimMode(QObject):
         char = command.key
         if char == "\r":
             return
-        target = self._leave_visual()
+        target = self._leave_visual(command)
         if target is None:
             return
         lines, r, start = target
@@ -987,20 +1020,18 @@ class VimMode(QObject):
         self._visual = None
         self._caret.show_at(None)
 
-    def _leave_visual(self) -> tuple[Lines, Range, Pos] | None:
+    def _leave_visual(self, command: Command | None = None) -> tuple[Lines, Range, Pos] | None:
         lines = self._lines()
         anchor, end = self._selection(lines)
         linewise = self._mode is Mode.VISUAL_LINE
         r = visual_range(lines, anchor, end, linewise)
         start = visual_start(anchor, end, linewise)
+        target = _CommandTarget(self._editor, r if command else None)
         self._drop_visual()
-        if not self._set_mode(Mode.NORMAL):
+        if not self._set_mode(Mode.NORMAL, target, end) or command is None:
             return None
-        self._busy = True
-        try:
-            self._put(lines, end)
-        finally:
-            self._busy = False
+        if changes_text(command, visual=True) and self._read_only():
+            return None
         return lines, r, start
 
     def _visual_paste(self, command: Command) -> None:
@@ -1009,16 +1040,16 @@ class VimMode(QObject):
         of their own; part of a line put over whole lines becomes a line."""
         count = command.count or 1
         register = self.registers.read(clipboard=self.clipboard)
-        target = self._leave_visual()
+        target = self._leave_visual(command)
         if target is None:
             return
         lines, r, start = target
         no_lines = self._has_no_lines(lines)
         empty = takes_nothing(r, no_lines)
-        deleted = range_text(lines, r)
+        if not empty and not self._store(lines, r):
+            return
         if not register.text:
             if not empty:
-                self._store(deleted, r.linewise)
                 self._delete(lines, r, start)
             return
         body = register.text.removesuffix("\n") if register.linewise else register.text
@@ -1033,8 +1064,6 @@ class VimMode(QObject):
             else:
                 chunk = body * count
             edit.insertText(chunk)
-        if not empty:
-            self._store(deleted, r.linewise)
         lines = self._lines()
         if r.linewise or register.linewise:
             line = r.start.line + (not r.linewise)
@@ -1110,8 +1139,15 @@ class VimMode(QObject):
         lines = self._lines()
         self._put(lines, self._from_qt(lines, last_break - removed))
 
-    def _store(self, text: str, linewise: bool) -> None:
-        self.registers.write(Register(text, linewise), clipboard=self.clipboard)
+    def _store(self, lines: Lines, r: Range, *, yank: bool = False) -> bool:
+        value = Register(range_text(lines, r), r.linewise)
+        if not self.clipboard:
+            self.registers.write(value)
+            return True
+        mode = self._mode
+        target = _CommandTarget(self._editor, r)
+        self.registers.write(value, clipboard=True)
+        return self._can_continue(mode, target) and (yank or not self._read_only())
 
     def _has_no_lines(self, lines: Lines) -> bool:
         self._history.check(self._editor.document())
@@ -1174,10 +1210,21 @@ class VimMode(QObject):
             cursor.setPosition(self._to_qt(lines, Pos(pos.line, col)))
         self._typing_starts(cursor)
 
-    def _begin_insert(self, saved: Pos | None, count: int, open_line: bool) -> bool:
+    def _begin_insert(
+        self,
+        saved: Pos | None,
+        count: int,
+        open_line: bool,
+        change: tuple[Lines, Range] | None = None,
+    ) -> bool:
         """Start an insert session, before anything in it changes the text."""
         document = self._editor.document()
-        if not self._set_mode(Mode.INSERT):
+        target = _CommandTarget(self._editor, change[1] if change else None)
+        if (
+            not self._set_mode(Mode.INSERT, target)
+            or self._read_only()
+            or (change is not None and not self._store(*change))
+        ):
             if self._mode is Mode.INSERT:
                 self._set_mode(Mode.NORMAL)
             return False
@@ -1354,14 +1401,27 @@ class VimMode(QObject):
     def _utf16(self) -> bytes:
         return self._editor.document().toRawText().encode("utf-16-le", "surrogatepass")
 
-    def _set_mode(self, mode: Mode) -> bool:
-        version = self._version()
+    def _can_continue(self, mode: Mode, target: _CommandTarget) -> bool:
+        return self._enabled and self._mode is mode and target.unchanged(self._editor)
+
+    def _set_mode(
+        self, mode: Mode, target: _CommandTarget | None = None, position: Pos | None = None
+    ) -> bool:
+        if target is None:
+            target = _CommandTarget(self._editor)
         changed = mode is not self._mode
         self._mode = mode
-        self._update_cursor()
+        if position is None:
+            self._update_cursor()
+        else:
+            self._busy = True
+            try:
+                self._put(self._lines(), position)
+            finally:
+                self._busy = False
         if changed:
             self.mode_changed.emit(mode)
-        return self._enabled and self._mode is mode and self._version() == version
+        return self._can_continue(mode, target)
 
     def _emit_pending(self) -> None:
         pending = self._parser.pending

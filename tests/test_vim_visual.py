@@ -345,8 +345,9 @@ def test_new_text_from_the_app_ends_visual_mode(
 
 
 @pytest.mark.parametrize("keys", ["d", "x", "c", "y", "p", "~", "rZ", "<Esc>", "v"])
+@pytest.mark.parametrize("replacement", ["NEW TEXT", "abc"])
 def test_visual_command_stops_when_normal_callback_reloads_text(
-    editor: QPlainTextEdit, qt_errors: list[str], keys: str
+    editor: QPlainTextEdit, qt_errors: list[str], keys: str, replacement: str
 ) -> None:
     vim = start_vim(editor, "abc")
     vim.registers.write(Register("X"))
@@ -354,16 +355,78 @@ def test_visual_command_stops_when_normal_callback_reloads_text(
 
     def reload_text(mode: Mode) -> None:
         if mode is Mode.NORMAL:
-            editor.setPlainText("NEW TEXT")
+            editor.setPlainText(replacement)
 
     vim.mode_changed.connect(reload_text)
     send(editor, keys)
-    assert text_of(editor) == "NEW TEXT"
+    assert text_of(editor) == replacement
     assert cursor_of(editor) == Pos(0, 0)
     assert vim.registers.read() == Register("X")
     assert vim.mode is Mode.NORMAL
     assert not editor.document().isUndoAvailable()
     assert qt_errors == []
+
+
+@pytest.mark.parametrize("keys", ["d", "c", "p", "~", "rZ"])
+@pytest.mark.parametrize("callback", ["cursor", "selection", "read_only"])
+def test_visual_edit_stops_when_the_app_changes_the_editor(
+    editor: QPlainTextEdit, qt_errors: list[str], keys: str, callback: str
+) -> None:
+    vim = start_vim(editor, "abc")
+    vim.registers.write(Register("X"))
+    send(editor, "vl")
+
+    if callback == "read_only":
+        vim.mode_changed.connect(lambda mode: editor.setReadOnly(True))
+    else:
+        signal = editor.cursorPositionChanged if callback == "cursor" else editor.selectionChanged
+
+        def reload_text() -> None:
+            signal.disconnect(reload_text)
+            editor.setPlainText("xyz")
+
+        signal.connect(reload_text)
+
+    send(editor, keys)
+    assert text_of(editor) == ("abc" if callback == "read_only" else "xyz")
+    assert vim.mode is Mode.NORMAL
+    assert vim.registers.read() == Register("X")
+    assert qt_errors == []
+
+
+@pytest.mark.parametrize("keys", ["<Esc>", "y", "d", "c", "p", "rZ", "~"])
+def test_read_only_callback_allows_cleanup_and_yank(editor: QPlainTextEdit, keys: str) -> None:
+    vim = start_vim(editor, "abc")
+    vim.clipboard = True
+    vim.registers.write(Register("keep"), clipboard=True)
+    send(editor, "vl")
+    vim.mode_changed.connect(lambda mode: editor.setReadOnly(True))
+    send(editor, keys)
+    assert vim.mode is Mode.NORMAL
+    assert not editor.textCursor().hasSelection()
+    assert text_of(editor) == "abc"
+    assert QGuiApplication.clipboard().text() == ("ab" if keys == "y" else "keep")
+    editor.setReadOnly(False)
+    send(editor, "x")
+    assert text_of(editor) == ("bc" if keys == "y" else "ac")
+
+
+def test_in_place_edit_on_return_to_normal_clears_selection(editor: QPlainTextEdit) -> None:
+    vim = start_vim(editor, "abc")
+    send(editor, "vl")
+
+    def replace(mode: Mode) -> None:
+        cursor = QTextCursor(editor.document())
+        cursor.setPosition(2)
+        cursor.deleteChar()
+        cursor.insertText("Z")
+
+    vim.mode_changed.connect(replace)
+    vim.normal()
+    assert not editor.textCursor().hasSelection()
+    assert cursor_of(editor) == Pos(0, 1)
+    send(editor, "x")
+    assert text_of(editor) == "aZ"
 
 
 def test_a_selection_by_the_app_in_visual_mode(editor: QPlainTextEdit) -> None:

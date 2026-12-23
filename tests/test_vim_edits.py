@@ -419,6 +419,24 @@ def test_clipboard_listener_sees_the_selection_type(
     assert text_of(peer) == expected
 
 
+@pytest.mark.parametrize("keys", ["vld", "cw", "x"])
+def test_clipboard_reload_stops_edit(editor: QPlainTextEdit, keys: str) -> None:
+    vim = start_vim(editor, "abc")
+    vim.clipboard = True
+    clipboard = QGuiApplication.clipboard()
+
+    def reload_text() -> None:
+        editor.setPlainText("xyz")
+
+    clipboard.dataChanged.connect(reload_text)
+    try:
+        send(editor, keys)
+    finally:
+        clipboard.dataChanged.disconnect(reload_text)
+    assert text_of(editor) == "xyz"
+    assert vim.mode is Mode.NORMAL
+
+
 def test_clipboard_off_pastes_the_register(editor: QPlainTextEdit) -> None:
     QGuiApplication.clipboard().setText("from the clipboard")
     start_vim(editor, "abc", 0, 0)
@@ -437,6 +455,43 @@ def test_signals_for_operators(editor: QPlainTextEdit) -> None:
     send(editor, "cwx<Esc>")
     assert modes == [Mode.INSERT, Mode.NORMAL]
     assert text_of(editor) == "x"
+
+
+@pytest.mark.parametrize("keys", ["dd", "cw", "rZ", "2x"])
+def test_reload_when_pending_keys_clear_stops_command(editor: QPlainTextEdit, keys: str) -> None:
+    vim = start_vim(editor, "abc")
+
+    def reload_text(pending: str) -> None:
+        if not pending:
+            editor.setPlainText("xyz")
+
+    vim.pending_changed.connect(reload_text)
+    send(editor, keys)
+    assert text_of(editor) == "xyz"
+    assert vim.mode is Mode.NORMAL
+
+
+@pytest.mark.parametrize("keys", ["cw", "vlc"])
+@pytest.mark.parametrize("action", ["reload", "read_only"])
+def test_canceled_change_keeps_register_and_clipboard(
+    editor: QPlainTextEdit, keys: str, action: str
+) -> None:
+    vim = start_vim(editor, "abc")
+    vim.clipboard = True
+    vim.registers.write(Register("old"), clipboard=True)
+
+    def cancel(mode: Mode) -> None:
+        if mode is Mode.INSERT:
+            if action == "reload":
+                editor.setPlainText("xyz")
+            else:
+                editor.setReadOnly(True)
+
+    vim.mode_changed.connect(cancel)
+    send(editor, keys)
+    assert vim.mode is Mode.NORMAL
+    assert vim.registers.read() == Register("old")
+    assert QGuiApplication.clipboard().text() == "old"
 
 
 def test_esc_cancels_a_pending_operator(editor: QPlainTextEdit) -> None:
@@ -488,22 +543,143 @@ def test_visual_delete_stops_when_the_app_swaps_documents(
     assert qt_errors == []
 
 
+def test_insert_stops_when_the_app_swaps_in_identical_text(
+    editor: QPlainTextEdit, qt_errors: list[str]
+) -> None:
+    vim = start_vim(editor, "abc")
+
+    def switch_document(mode: Mode) -> None:
+        if mode is Mode.INSERT:
+            swap_in(editor, "abc", editor.document().revision())
+
+    vim.mode_changed.connect(switch_document)
+    send(editor, "o")
+    assert text_of(editor) == "abc"
+    assert vim.mode is Mode.NORMAL
+    assert qt_errors == []
+
+
 @pytest.mark.parametrize("keys", ["vlc", "cw", "o"])
+@pytest.mark.parametrize("replacement", ["NEW TEXT", "XYZ", "abc"])
 def test_insert_command_stops_when_insert_callback_reloads_text(
-    editor: QPlainTextEdit, qt_errors: list[str], keys: str
+    editor: QPlainTextEdit, qt_errors: list[str], keys: str, replacement: str
 ) -> None:
     vim = start_vim(editor, "abc")
 
     def reload_text(mode: Mode) -> None:
         if mode is Mode.INSERT:
-            editor.setPlainText("NEW TEXT")
+            editor.setPlainText(replacement)
 
     vim.mode_changed.connect(reload_text)
     send(editor, keys)
-    assert text_of(editor) == "NEW TEXT"
+    assert text_of(editor) == replacement
     assert vim.mode is Mode.NORMAL
     assert not editor.document().isUndoAvailable()
     assert qt_errors == []
+
+
+@pytest.mark.parametrize("keys", ["vld", "cw", "o"])
+@pytest.mark.parametrize("replacement", ["NEW TAB", "pay teh"])
+@pytest.mark.parametrize("blocked", [True, False])
+def test_command_stops_before_document_signals_arrive(
+    editor: QPlainTextEdit, qt_errors: list[str], keys: str, replacement: str, blocked: bool
+) -> None:
+    vim = start_vim(editor, "pay teh")
+    cursor = QTextCursor(editor.document())
+    target = Mode.NORMAL if keys == "vld" else Mode.INSERT
+    called = False
+
+    def reload_text(mode: Mode) -> None:
+        nonlocal called
+        if mode is not target:
+            return
+        called = True
+        if blocked:
+            with QSignalBlocker(editor.document()):
+                editor.setPlainText(replacement)
+        else:
+            cursor.beginEditBlock()
+            cursor.select(QTextCursor.SelectionType.Document)
+            cursor.insertText(replacement)
+
+    vim.mode_changed.connect(reload_text)
+    send(editor, keys)
+    assert called
+    if not blocked:
+        cursor.endEditBlock()
+    assert text_of(editor) == replacement
+    assert vim.mode is Mode.NORMAL
+    assert qt_errors == []
+
+
+@pytest.mark.parametrize("keys", ["i", "o", "O"])
+def test_insert_stops_inside_an_open_edit_block(editor: QPlainTextEdit, keys: str) -> None:
+    vim = start_vim(editor, "abc")
+    cursor = QTextCursor(editor.document())
+    cursor.movePosition(QTextCursor.MoveOperation.End)
+    cursor.beginEditBlock()
+    cursor.insertText("d")
+
+    def replace(mode: Mode) -> None:
+        if mode is Mode.INSERT:
+            cursor.setPosition(1)
+            cursor.setPosition(3, QTextCursor.MoveMode.KeepAnchor)
+            cursor.insertText("XY")
+
+    vim.mode_changed.connect(replace)
+    send(editor, keys)
+    cursor.endEditBlock()
+    assert text_of(editor) == "aXYd"
+    assert vim.mode is Mode.NORMAL
+
+
+@pytest.mark.parametrize(("keys", "target"), [("Vjjd", Mode.NORMAL), ("3cc", Mode.INSERT)])
+def test_change_in_middle_of_target_stops_command(
+    editor: QPlainTextEdit, keys: str, target: Mode
+) -> None:
+    vim = start_vim(editor, "first\nold\nlast")
+    cursor = QTextCursor(editor.document().findBlockByNumber(1))
+    cursor.beginEditBlock()
+
+    def replace_line(mode: Mode) -> None:
+        if mode is target:
+            cursor.movePosition(
+                QTextCursor.MoveOperation.EndOfBlock, QTextCursor.MoveMode.KeepAnchor
+            )
+            cursor.insertText("new")
+
+    vim.mode_changed.connect(replace_line)
+    send(editor, keys)
+    cursor.endEditBlock()
+    assert text_of(editor) == "first\nnew\nlast"
+    assert vim.mode is Mode.NORMAL
+
+
+@pytest.mark.parametrize("keys", ["vld", "cw"])
+@pytest.mark.parametrize("undo", [False, True])
+def test_same_size_edit_stops_the_command(editor: QPlainTextEdit, keys: str, undo: bool) -> None:
+    vim = start_vim(editor, "xyz" if undo else "abc")
+
+    def replace_text(text: str) -> None:
+        cursor = QTextCursor(editor.document())
+        cursor.select(QTextCursor.SelectionType.Document)
+        cursor.insertText(text)
+
+    if undo:
+        replace_text("abc")
+
+    def replace(mode: Mode) -> None:
+        if mode is Mode.VISUAL:
+            return
+        if undo:
+            editor.undo()
+        else:
+            replace_text("xyz")
+
+    vim.mode_changed.connect(replace)
+    send(editor, keys)
+    assert text_of(editor) == "xyz"
+    assert vim.mode is Mode.NORMAL
 
 
 def test_undo_steps_stay_with_their_document(editor: QPlainTextEdit) -> None:
