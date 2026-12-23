@@ -10,10 +10,10 @@ blinks like the editor's cursor, and only while the editor has focus.
 from math import ceil
 
 from PySide6.QtCore import QPointF, QRect, Qt, QTimer
-from PySide6.QtGui import QGuiApplication, QPainter, QPaintEvent, QPalette, QTextCursor
+from PySide6.QtGui import QGuiApplication, QPainter, QPaintEvent, QPalette, QTextCursor, QTextLine
 from PySide6.QtWidgets import QPlainTextEdit, QWidget
 
-from side_vim.text import split_clusters, utf16_len
+from side_vim.text import simple_ascii, split_clusters, utf16_len
 
 
 class Caret(QWidget):
@@ -76,7 +76,7 @@ class Caret(QWidget):
         self._text = char_at(block.text(), offset)
         self._ascent = line.ascent()
         rect = self._editor.cursorRect(cursor)
-        width = char_width(self._editor, position)
+        width = _width(self._editor, line, offset, self._text)
         geometry = QRect(rect.left(), rect.top(), width, ceil(line.height()))
         if self.geometry() != geometry:
             self.setGeometry(geometry)
@@ -103,6 +103,9 @@ class Caret(QWidget):
 
 def char_at(text: str, offset: int) -> str:
     """The character starting at a UTF-16 offset in a block's text, or "" at its end."""
+    if simple_ascii(text):
+        offset = max(offset, 0)
+        return text[offset : offset + 1]
     end = 0
     for cluster in split_clusters(text):
         end += utf16_len(cluster)
@@ -118,14 +121,18 @@ def char_width(editor: QPlainTextEdit, position: int) -> int:
     cursor.setPosition(position)
     block = cursor.block()
     offset = position - block.position()
-    metrics = editor.fontMetrics()
     cluster = char_at(block.text(), offset)
-    if not cluster:
-        return max(metrics.horizontalAdvance("x"), 1)
     line = block.layout().lineForTextPosition(offset)
+    return _width(editor, line, offset, cluster)
+
+
+def _width(editor: QPlainTextEdit, line: QTextLine, offset: int, cluster: str) -> int:
+    if not cluster:
+        return max(editor.fontMetrics().horizontalAdvance("x"), 1)
     end = offset + utf16_len(cluster)
     if line.isValid() and end <= line.textStart() + line.textLength():
         width = line.cursorToX(end)[0] - line.cursorToX(offset)[0]
         if width >= 1:
             return ceil(width)
+    metrics = editor.fontMetrics()
     return max(metrics.horizontalAdvance(cluster), metrics.horizontalAdvance("x"), 1)

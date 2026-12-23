@@ -27,6 +27,7 @@ def test_utf16_len() -> None:
     [
         ("", ()),
         ("abc", ("a", "b", "c")),
+        ("a\r\nb", ("a", "\r\n", "b")),
         ("éx", ("é", "x")),
         (f"a{FAMILY}b", ("a", FAMILY, "b")),
         (f"a{UA}b", ("a", UA, "b")),

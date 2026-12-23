@@ -52,6 +52,18 @@ def top_of(editor: QPlainTextEdit) -> int:
     return editor.firstVisibleBlock().blockNumber()
 
 
+def test_scroll_to_a_line_after_a_wrapped_line(editor: QPlainTextEdit) -> None:
+    editor.setPlainText("word " * 80 + "\n" + TEXT)
+    vim = VimMode(editor)
+    first = editor.document().firstBlock()
+    editor.blockBoundingGeometry(first)
+    assert first.lineCount() > 1
+    vim._scroll_to(2)
+    assert top_of(editor) == 2
+    assert editor.verticalScrollBar().value() == first.lineCount() + 1
+    assert vim._view()[2] == MAX_TOP + 1
+
+
 def test_the_column_j_and_k_aim_for_stays(editor: QPlainTextEdit) -> None:
     """vim: from line 12 column 8 (a short line next), 3 Ctrl+E then j."""
     start(editor, 10, 12, 8)

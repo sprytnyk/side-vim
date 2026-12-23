@@ -1,57 +1,70 @@
-"""n and N: find the next match of a plain text, like vim. No Qt here.
+"""Search for literal text with Vim's n and N commands.
 
-The text and the pattern are lines of characters (grapheme clusters), as in motions.py,
-so "e" doesn't match the "e" in "e" plus an accent, just as in vim. A newline in the
-pattern matches a line break. vim treats every line as ending in one, the last line
-too, and so does this.
+Search compares whole grapheme clusters, so "e" alone cannot match an accented
+"e". Every line ends in a line break, including the last one.
 
-vim's defaults decide which match comes next: 'wrapscan', so the search goes on from
-the other end, and 'cpoptions' with "c", so the matches in a line are found one after
-the other from its start, each one after the end of the one before. In "aaaa", `n` for
-"aa" goes from column 0 to column 2, not 1.
+Search wraps at either end of the document. Matches on each line start at the
+left and never overlap. In "aaaa", searching for "aa" finds columns 0 and 2.
 """
 
-from bisect import bisect_right
 from collections.abc import Iterator, Sequence
+from itertools import islice
 
 from side_vim.motions import Line, Pos
 
-NEWLINE = "\n"
+type Pattern = tuple[tuple[str, ...], ...]
 
 
-class _Text:
-    """The lines as one list of characters, with a NEWLINE after each line."""
+def _line_matches(row: tuple[str, ...], pattern: tuple[str, ...]) -> Iterator[int]:
+    col = 0
+    size = len(pattern)
+    while col + size <= len(row):
+        try:
+            col = row.index(pattern[0], col)
+        except ValueError:
+            return
+        if row[col : col + size] == pattern:
+            yield col
+            col += size
+        else:
+            col += 1
 
-    def __init__(self, lines: Sequence[Line]) -> None:
-        self.lines: Sequence[Line] = lines
-        self.chars: list[str] = []
-        self.starts: list[int] = []
-        for line in lines:
-            self.starts.append(len(self.chars))
-            self.chars.extend(line)
-            self.chars.append(NEWLINE)
 
-    def index(self, pos: Pos) -> int:
-        return self.starts[pos.line] + pos.col
+def _matches(lines: Sequence[Line], line: int, parts: Pattern) -> Iterator[int]:
+    row = tuple(lines[line])
+    if len(parts) == 1:
+        yield from _line_matches(row, parts[0])
+        return
 
-    def line_of(self, index: int) -> int:
-        return bisect_right(self.starts, index) - 1
+    start = len(row) - len(parts[0])
+    last = line + len(parts) - 1
+    if start < 0 or row[start:] != parts[0] or last > len(lines):
+        return
+    for offset in range(1, len(parts) - 1):
+        if tuple(lines[line + offset]) != parts[offset]:
+            return
+    tail = parts[-1]
+    if not tail or (last < len(lines) and tuple(lines[last][: len(tail)]) == tail):
+        yield start
 
-    def matches(self, line: int, pattern: list[str]) -> Iterator[tuple[int, bool]]:
-        """The matches that start in a line, one after the other from its start: the
-        index of each, and whether it goes on past the line's end."""
-        end = self.starts[line] + len(self.lines[line])  # the line's NEWLINE
-        i = self.starts[line]
-        size = len(pattern)
-        while i <= end:
-            if self.chars[i : i + size] == pattern:
-                more = i + size > end
-                yield i, more
-                if more:
-                    return
-                i += size
-            else:
-                i += 1
+
+def _search_order(lines: Sequence[Line], pos: Pos, parts: Pattern, forward: bool) -> Iterator[Pos]:
+    step = 1 if forward else -1
+    line_count = len(lines)
+    for distance in range(line_count + 1):
+        line = (pos.line + distance * step) % line_count
+        matches = _matches(lines, line, parts)
+        if not forward:
+            matches = reversed(list(matches))
+        for col in matches:
+            cursor = col if parts[0] else max(col - 1, 0)
+            if line == pos.line:
+                ahead = cursor > pos.col if forward else col < pos.col
+                if distance == 0 and not ahead:
+                    continue
+                if distance == line_count and ahead:
+                    break
+            yield Pos(line, cursor)
 
 
 def search(
@@ -61,58 +74,16 @@ def search(
     forward: bool = True,
     count: int | None = None,
 ) -> Pos | None:
-    """Where `n` (forward) or `N` goes from pos for a pattern given as lines of
-    characters. None if the pattern is empty or not in the text."""
-    chars = [ch for i, part in enumerate(pattern) for ch in ([NEWLINE] if i else []) + list(part)]
-    if not chars:
+    """Return the requested match from pos, or None for an empty or missing pattern."""
+    parts = tuple(map(tuple, pattern))
+    if not lines or not parts or (len(parts) == 1 and not parts[0]):
         return None
-    text = _Text(lines)
-    at = text.index(pos)
-    for _ in range(count or 1):
-        found = _forward(text, at, chars) if forward else _backward(text, at, chars)
-        if found is None:
-            return None
-        at = found
-    line = text.line_of(at)
-    col = at - text.starts[line]
-    # a match that starts on the line break puts the cursor on the last character
-    if col == len(lines[line]) and col > 0:
-        col -= 1
-    return Pos(line, col)
-
-
-def _forward(text: _Text, at: int, pattern: list[str]) -> int | None:
-    line = text.line_of(at)
-    end = text.starts[line] + len(text.lines[line])
-    for i, more in text.matches(line, pattern):
-        # on the line break, a match counts as on the character before it
-        if i - (i == end) > at:
-            return i
-        if more:
-            break
-    count = len(text.lines)
-    for step in range(1, count + 1):
-        first = next(text.matches((line + step) % count, pattern), None)
-        if first is not None:
-            return first[0]
-    return None
-
-
-def _backward(text: _Text, at: int, pattern: list[str]) -> int | None:
-    line = text.line_of(at)
-    found = None
-    if at > text.starts[line]:
-        for i, _ in text.matches(line, pattern):
-            if i >= at:
-                break
-            found = i
-    if found is not None:
-        return found
-    count = len(text.lines)
-    for step in range(1, count + 1):
-        last = None
-        for i, _ in text.matches((line - step) % count, pattern):
-            last = i
-        if last is not None:
-            return last
-    return None
+    wanted = count or 1
+    seen = 0
+    for seen, found in enumerate(_search_order(lines, pos, parts, forward), 1):
+        if seen == wanted:
+            return found
+    if not seen:
+        return None
+    skip = (wanted - 1) % seen
+    return next(islice(_search_order(lines, pos, parts, forward), skip, None))

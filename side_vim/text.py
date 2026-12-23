@@ -13,7 +13,9 @@ turns a line separator (U+2028, a soft line break inside a block) into "\\n", so
 lines no longer match Qt's blocks.
 """
 
+from bisect import bisect_right
 from collections.abc import Iterator, Sequence
+from itertools import accumulate
 from typing import overload
 
 from PySide6.QtCore import QTextBoundaryFinder
@@ -26,32 +28,45 @@ PARAGRAPH_SEPARATOR = " "
 
 def utf16_len(s: str) -> int:
     """Length in UTF-16 code units, the way Qt counts."""
+    if s.isascii():
+        return len(s)
+    if len(s) == 1:
+        return 2 if ord(s) > 0xFFFF else 1
     return len(s.encode("utf-16-le", "surrogatepass")) // 2
+
+
+def simple_ascii(text: str) -> bool:
+    return text.isascii() and "\r\n" not in text
 
 
 def split_clusters(line: str) -> tuple[str, ...]:
     """Split a line into the characters the user sees, as Qt finds them."""
-    if not line:
-        return ()
+    if simple_ascii(line):
+        return tuple(line)
     finder = QTextBoundaryFinder(QTextBoundaryFinder.BoundaryType.Grapheme, line)
     # the finder speaks UTF-16; map its boundaries back to code point indexes
-    ends: set[int] = set()
-    while (boundary := finder.toNextBoundary()) != -1:
-        ends.add(boundary)
+    boundary = finder.toNextBoundary()
     clusters: list[str] = []
     start = offset = 0
+    has_flags = False
     for i, ch in enumerate(line):
-        offset += 2 if ord(ch) > 0xFFFF else 1
-        if offset in ends:
+        code = ord(ch)
+        offset += 2 if code > 0xFFFF else 1
+        if 0x1F1E6 <= code <= 0x1F1FF:
+            has_flags = True
+        if offset == boundary:
             clusters.append(line[start : i + 1])
             start = i + 1
+            boundary = finder.toNextBoundary()
     if start < len(line):
         clusters.append(line[start:])
-    return tuple(_pair_flags(clusters))
+    if has_flags:
+        clusters = _pair_flags(clusters)
+    return tuple(clusters)
 
 
-def _is_flag_half(cluster: str) -> bool:
-    return all(0x1F1E6 <= ord(ch) <= 0x1F1FF for ch in cluster)
+def _is_flag_cluster(cluster: str) -> bool:
+    return bool(cluster) and all(0x1F1E6 <= ord(ch) <= 0x1F1FF for ch in cluster)
 
 
 def _pair_flags(clusters: list[str]) -> list[str]:
@@ -64,11 +79,12 @@ def _pair_flags(clusters: list[str]) -> list[str]:
     out: list[str] = []
     run: list[str] = []
     for cluster in [*clusters, ""]:
-        if cluster and _is_flag_half(cluster):
+        if _is_flag_cluster(cluster):
             run.extend(cluster)
             continue
-        out.extend("".join(run[i : i + 2]) for i in range(0, len(run), 2))
-        run = []
+        if run:
+            out.extend("".join(run[i : i + 2]) for i in range(0, len(run), 2))
+            run.clear()
         if cluster:
             out.append(cluster)
     return out
@@ -85,6 +101,7 @@ class Lines(Sequence[tuple[str, ...]]):
     def __init__(self, raw: str | Sequence[str]) -> None:
         self._raw: Sequence[str] = raw.split(PARAGRAPH_SEPARATOR) if isinstance(raw, str) else raw
         self._split: dict[int, tuple[str, ...]] = {}
+        self._offsets: dict[int, range | list[int]] = {}
 
     def __len__(self) -> int:
         return len(self._raw)
@@ -112,20 +129,35 @@ class Lines(Sequence[tuple[str, ...]]):
         """A line as plain text."""
         return self._raw[index]
 
+    def _boundaries(self, line: int) -> range | list[int]:
+        offsets = self._offsets.get(line)
+        if offsets is None:
+            raw = self._raw[line]
+            if simple_ascii(raw):
+                offsets = range(len(raw) + 1)
+            else:
+                offsets = list(accumulate(map(utf16_len, self[line]), initial=0))
+            self._offsets[line] = offsets
+        return offsets
+
     def offset(self, pos: Pos) -> int:
         """A column as a UTF-16 offset in its line. Past the line end means the end."""
-        return utf16_len("".join(self[pos.line][: pos.col]))
+        if pos.col == 0:
+            return 0
+        offsets = self._boundaries(pos.line)
+        last = len(offsets) - 1
+        col = pos.col if pos.col >= 0 else max(last + pos.col, 0)
+        return offsets[min(col, last)]
 
     def col_at(self, line: int, offset: int) -> int:
         """The column at a UTF-16 offset in a line. Inside a cluster (which Qt's own
         cursor never does, but an app could) means the start of that cluster."""
-        end = col = 0
-        for cluster in self[line]:
-            end += utf16_len(cluster)
-            if end > offset:
-                break
-            col += 1
-        return col
+        if offset <= 0:
+            return 0
+        offsets = self._boundaries(line)
+        if isinstance(offsets, range):
+            return min(offset, len(offsets) - 1)
+        return bisect_right(offsets, offset) - 1
 
     def to_qt(self, pos: Pos) -> int:
         """A position as a Qt document position. A column past the line end means the

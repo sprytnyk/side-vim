@@ -75,7 +75,7 @@ from side_vim.parser import (
     changes_text,
 )
 from side_vim.scroll import SCROLL_KEYS, scroll
-from side_vim.search import search
+from side_vim.search import Pattern, search
 from side_vim.text import PARAGRAPH_SEPARATOR, Lines, split_clusters, utf16_len
 from side_vim.unicode import switch_case
 
@@ -214,7 +214,7 @@ class VimMode(QObject):
         self.window_hook: Callable[[str], None] | None = None
         self.spell_hook: Callable[[str, int | None], None] | None = None
         self.layout_map: dict[str, str] | None = UKRAINIAN
-        self._search: tuple[str, bool] | None = None
+        self._search: tuple[Pattern, bool] | None = None
         # what Ctrl+D and Ctrl+U scroll, once a count set it (vim's 'scroll')
         self._scroll_amount: int | None = None
         self._editor = editor
@@ -310,7 +310,8 @@ class VimMode(QObject):
         pressing Enter: the cursor goes to the next match, if there is one. After that n
         looks for the text the same way, and N the other way."""
         text = text.replace("\r\n", "\n").replace(PARAGRAPH_SEPARATOR, "\n")
-        self._search = (text, forward) if text else None
+        pattern = tuple(split_clusters(part) for part in text.split("\n"))
+        self._search = (pattern, forward) if text else None
         if self._enabled and self._mode is not Mode.INSERT:
             self._search_next(Command("n"))
 
@@ -603,9 +604,8 @@ class VimMode(QObject):
     def _search_next(self, command: Command) -> None:
         if self._search is None:
             return
-        text, forward = self._search
+        pattern, forward = self._search
         lines = self._lines()
-        pattern = [split_clusters(part) for part in text.split("\n")]
         found = search(
             lines, self._pos(lines), pattern, forward == (command.name == "n"), command.count
         )
@@ -619,10 +619,10 @@ class VimMode(QObject):
         first line the editor scrolls to (the last line at the bottom)."""
         first, _, height = self._visible()
         rows = self._editor.verticalScrollBar().maximum()
-        block = self._editor.document().firstBlock()
-        while block.isValid() and rows >= block.lineCount() and block.next().isValid():
-            rows -= block.lineCount()
-            block = block.next()
+        document = self._editor.document()
+        block = document.findBlockByLineNumber(rows)
+        if not block.isValid():
+            block = document.lastBlock()
         return first, height, block.blockNumber()
 
     def _visible(self) -> tuple[int, int, int]:
@@ -650,12 +650,8 @@ class VimMode(QObject):
 
     def _scroll_to(self, line: int) -> None:
         """Scroll so that a line is the first on the screen, as far as the editor goes."""
-        rows = 0
-        block = self._editor.document().firstBlock()
-        while block.isValid() and block.blockNumber() < line:
-            rows += block.lineCount()
-            block = block.next()
-        self._editor.verticalScrollBar().setValue(rows)
+        block = self._editor.document().findBlockByNumber(line)
+        self._editor.verticalScrollBar().setValue(block.firstLineNumber())
 
     def _scroll(self, command: Command) -> None:
         lines = self._lines()

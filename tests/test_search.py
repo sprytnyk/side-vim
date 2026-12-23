@@ -1,5 +1,5 @@
-"""n and N on plain text. Every case was checked against vim 9.1 (`vim -u NONE`), with
-the pattern as literal text (`\\V`) and the direction set by `v:searchforward`."""
+"""Search with n and N. The saved cases use Vim 9.1 with a literal pattern
+(`\\V`) and the direction set by `v:searchforward`."""
 
 import pytest
 from casefiles import search_rows
@@ -40,3 +40,28 @@ def test_no_match_and_no_pattern() -> None:
     assert search(["abc"], Pos(0, 0), ["x"]) is None
     assert search(["abc"], Pos(0, 0), [""]) is None
     assert search(["abc"], Pos(0, 0), []) is None
+
+
+@pytest.mark.parametrize(("forward", "match"), [(True, 3), (False, 1)])
+def test_search_stops_at_the_first_match(forward: bool, match: int) -> None:
+    class Rows(list[str]):
+        def __getitem__(self, index):
+            assert index in (2, match)
+            return super().__getitem__(index)
+
+        def __iter__(self):
+            raise AssertionError("Search read the whole document")
+
+    rows = Rows(["", "abc", "", "abc", ""])
+    assert search(rows, Pos(2, 0), ["bc"], forward) == Pos(match, 1)
+
+
+def test_count_wraps_over_non_overlapping_matches() -> None:
+    assert search(["aaaaa"], Pos(0, 0), ["aa"], count=100_001) == Pos(0, 2)
+    assert search(["aaaaa"], Pos(0, 2), ["aa"], forward=False, count=100_001) == Pos(0, 0)
+
+
+def test_multiline_search_can_end_on_the_last_line_break() -> None:
+    lines = ["abc", "", "def"]
+    assert search(lines, Pos(0, 0), ["bc", "", "def", ""]) == Pos(0, 1)
+    assert search(lines, Pos(0, 0), ["bc", "", "def", "a"]) is None
