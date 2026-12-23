@@ -4,8 +4,8 @@ from typing import overload
 from PySide6.QtGui import QTextCursor, QTextDocument
 from PySide6.QtWidgets import QPlainTextEdit
 
-from side_vim.motions import Pos, Range
-from side_vim.text import Lines
+from side_vim.core.motions import Range
+from side_vim.text import Lines, Pos
 
 KEEP_ANCHOR = QTextCursor.MoveMode.KeepAnchor
 

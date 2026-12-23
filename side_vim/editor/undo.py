@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from PySide6.QtCore import QMetaObject, QObject, Qt, Slot
 from PySide6.QtGui import QTextCursor, QTextDocument
 
-from side_vim.motions import Pos
+from side_vim.text import Pos
 
 
 @dataclass

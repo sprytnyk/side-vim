@@ -1,4 +1,4 @@
-"""Write side_vim/_unicode_data.py from real vim.
+"""Write side_vim/text/_unicode_data.py from real vim.
 
 For every code point, asks vim for its character class (charclass(), what the word
 motions use), its width in screen cells (strdisplaywidth()), and what ~ turns it into.
@@ -14,7 +14,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-OUT = Path(__file__).resolve().parent.parent / "side_vim" / "_unicode_data.py"
+OUT = Path(__file__).resolve().parent.parent / "side_vim" / "text" / "_unicode_data.py"
 
 # Writes "code point, class, width" each time the class or the width changes.
 # Surrogates aren't characters; they keep the values from before them.

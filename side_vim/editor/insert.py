@@ -1,11 +1,11 @@
 from PySide6.QtGui import QTextCursor, QTextDocument
 
-from side_vim._cursor import Cursor
-from side_vim._document import KEEP_ANCHOR, DocumentLines
-from side_vim._editing import can_repeat
-from side_vim.motions import BLANKS, Pos, Range
-from side_vim.text import PARAGRAPH_SEPARATOR, utf16_len
-from side_vim.undo import UndoHistory, UndoStep
+from side_vim.core.motions import BLANKS, Range
+from side_vim.editor.cursor import Cursor
+from side_vim.editor.document import KEEP_ANCHOR, DocumentLines
+from side_vim.editor.editing import can_repeat
+from side_vim.editor.undo import UndoHistory, UndoStep
+from side_vim.text import PARAGRAPH_SEPARATOR, Pos, utf16_len
 
 
 class InsertSession:

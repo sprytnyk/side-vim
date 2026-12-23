@@ -15,12 +15,11 @@ lines no longer match Qt's blocks.
 
 from bisect import bisect_right
 from collections.abc import Iterator, Sequence
+from dataclasses import dataclass
 from itertools import accumulate
 from typing import overload
 
 from PySide6.QtCore import QTextBoundaryFinder
-
-from side_vim.motions import Pos
 
 # What separates blocks (vim's lines) in QTextDocument.toRawText().
 PARAGRAPH_SEPARATOR = " "
@@ -88,6 +87,12 @@ def _pair_flags(clusters: list[str]) -> list[str]:
         if cluster:
             out.append(cluster)
     return out
+
+
+@dataclass(frozen=True, order=True)
+class Pos:
+    line: int
+    col: int
 
 
 class Lines(Sequence[tuple[str, ...]]):

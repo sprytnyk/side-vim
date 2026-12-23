@@ -7,10 +7,10 @@ character (wants_text); otherwise the editor side handles it.
 
 from dataclasses import dataclass
 
-from side_vim._digraphs import DIGRAPHS
-from side_vim.motions import MOTIONS
-from side_vim.notation import is_named
-from side_vim.scroll import SCROLL_KEYS
+from side_vim.core._digraphs import DIGRAPHS
+from side_vim.core.motions import MOTIONS
+from side_vim.core.notation import is_named
+from side_vim.core.scroll import SCROLL_KEYS
 
 # Keys that are other names for a motion.
 ALIASES = {

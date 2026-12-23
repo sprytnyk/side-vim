@@ -7,7 +7,7 @@ from PySide6.QtGui import QFocusEvent, QKeyEvent
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QLineEdit, QWidget
 from shiboken6 import isValid
 
-from side_vim.focus import KEEPS_KEYS
+from side_vim.editor.focus import KEEPS_KEYS
 
 
 class CommandLine(QWidget):

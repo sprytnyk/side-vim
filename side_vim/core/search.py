@@ -10,7 +10,8 @@ left and never overlap. In "aaaa", searching for "aa" finds columns 0 and 2.
 from collections.abc import Iterator, Sequence
 from itertools import islice
 
-from side_vim.motions import Line, Pos
+from side_vim.core.motions import Line
+from side_vim.text import Pos
 
 type Pattern = tuple[tuple[str, ...], ...]
 

@@ -3,14 +3,14 @@ from contextlib import contextmanager
 
 from PySide6.QtGui import QTextCursor
 
-from side_vim._cursor import Cursor
-from side_vim._document import KEEP_ANCHOR, DocumentLines
-from side_vim.edits import Register, copy_with_cursor, join_parts, undo_cursor
-from side_vim.motions import Pos, Range, first_non_blank, line_range, move, operator_range
-from side_vim.parser import ABOVE, BELOW, LINE, LINE_BREAK, Command
-from side_vim.text import utf16_len
-from side_vim.undo import UndoHistory, UndoStep
-from side_vim.unicode import switch_case
+from side_vim.core.edits import Register, copy_with_cursor, join_parts, undo_cursor
+from side_vim.core.motions import Range, first_non_blank, line_range, move, operator_range
+from side_vim.core.parser import ABOVE, BELOW, LINE, LINE_BREAK, Command
+from side_vim.editor.cursor import Cursor
+from side_vim.editor.document import KEEP_ANCHOR, DocumentLines
+from side_vim.editor.undo import UndoHistory, UndoStep
+from side_vim.text import Pos, utf16_len
+from side_vim.text.unicode import switch_case
 
 MAX_REPEAT_CHARS = 1_000_000
 

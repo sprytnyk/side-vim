@@ -5,12 +5,13 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QTextCursor, QTextDocument
 from PySide6.QtWidgets import QPlainTextEdit
 
-from side_vim._document import KEEP_ANCHOR, DocumentLines
-from side_vim.caret import Caret, char_width
+from side_vim.core.motions import move, visual_range
+from side_vim.core.parser import Command
+from side_vim.core.search import Pattern, search
+from side_vim.editor.caret import Caret, char_width
+from side_vim.editor.document import KEEP_ANCHOR, DocumentLines
 from side_vim.mode import Mode
-from side_vim.motions import Pos, move, visual_range
-from side_vim.parser import Command
-from side_vim.search import Pattern, search
+from side_vim.text import Pos
 
 VISUAL_MODES = frozenset({Mode.VISUAL, Mode.VISUAL_LINE})
 

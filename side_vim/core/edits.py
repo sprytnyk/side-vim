@@ -6,7 +6,8 @@ operators. No Qt here.
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from side_vim.motions import BLANKS, Line, Pos, first_non_blank, screen_col, screen_index, width_at
+from side_vim.core.motions import BLANKS, Line, first_non_blank, screen_col, screen_index, width_at
+from side_vim.text import Pos
 
 
 @dataclass(frozen=True)

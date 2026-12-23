@@ -23,7 +23,7 @@ if sys.platform != "win32":
     import pty
     import termios
 
-from side_vim.notation import is_named, tokens
+from side_vim.core.notation import is_named, tokens
 from side_vim.text import split_clusters
 
 ROOT = Path(__file__).resolve().parent.parent

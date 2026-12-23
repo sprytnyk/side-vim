@@ -21,12 +21,12 @@ format:
 record:
 	uv run python scripts/record_vim.py
 
-# dumps vim's character classes, widths and what ~ does into side_vim/_unicode_data.py
+# dumps vim's character classes, widths and what ~ does into side_vim/text/_unicode_data.py
 unicode:
 	uv run python scripts/unicode_tables.py
-	uv run ruff format side_vim/_unicode_data.py
+	uv run ruff format side_vim/text/_unicode_data.py
 
-# dumps vim's default digraphs, for r and Ctrl+K, into side_vim/_digraphs.py
+# dumps vim's default digraphs, for r and Ctrl+K, into side_vim/core/_digraphs.py
 digraphs:
 	uv run python scripts/digraph_table.py
 

@@ -30,20 +30,8 @@ from PySide6.QtCore import QCoreApplication, QEvent, QObject, QTimer, Signal
 from PySide6.QtGui import QFocusEvent, QInputMethodEvent, QKeyEvent, QKeySequence, QTextCursor
 from PySide6.QtWidgets import QApplication, QPlainTextEdit
 
-from side_vim._cursor import DRAWS_CURSOR as DRAWS_CURSOR
-from side_vim._cursor import VISUAL_MODES, Cursor
-from side_vim._document import KEEP_ANCHOR as KEEP_ANCHOR
-from side_vim._document import CommandTarget, DocumentLines
-from side_vim._editing import MAX_REPEAT_CHARS as MAX_REPEAT_CHARS
-from side_vim._editing import Edits, can_repeat, takes_nothing
-from side_vim._insert import InsertSession
-from side_vim.edits import Register, visual_start
-from side_vim.focus import KEEPS_KEYS
-from side_vim.keys import ESC, key_token, map_layout
-from side_vim.layouts import UKRAINIAN
-from side_vim.mode import Mode
-from side_vim.motions import (
-    Pos,
+from side_vim.core.edits import Register, visual_start
+from side_vim.core.motions import (
     Range,
     column_for,
     first_non_blank,
@@ -51,7 +39,7 @@ from side_vim.motions import (
     screen_col,
     visual_range,
 )
-from side_vim.parser import (
+from side_vim.core.parser import (
     CTRL_KEYS,
     INSERT_COMMANDS,
     OPERATORS,
@@ -62,10 +50,21 @@ from side_vim.parser import (
     Parser,
     changes_text,
 )
-from side_vim.registers import RegisterStore
-from side_vim.scroll import SCROLL_KEYS, scroll
-from side_vim.text import PARAGRAPH_SEPARATOR, split_clusters
-from side_vim.undo import UndoHistory
+from side_vim.core.scroll import SCROLL_KEYS, scroll
+from side_vim.editor.cursor import DRAWS_CURSOR as DRAWS_CURSOR
+from side_vim.editor.cursor import VISUAL_MODES, Cursor
+from side_vim.editor.document import KEEP_ANCHOR as KEEP_ANCHOR
+from side_vim.editor.document import CommandTarget, DocumentLines
+from side_vim.editor.editing import MAX_REPEAT_CHARS as MAX_REPEAT_CHARS
+from side_vim.editor.editing import Edits, can_repeat, takes_nothing
+from side_vim.editor.focus import KEEPS_KEYS
+from side_vim.editor.insert import InsertSession
+from side_vim.editor.keys import ESC, key_token, map_layout
+from side_vim.editor.layouts import UKRAINIAN
+from side_vim.editor.registers import RegisterStore
+from side_vim.editor.undo import UndoHistory
+from side_vim.mode import Mode
+from side_vim.text import PARAGRAPH_SEPARATOR, Pos, split_clusters
 
 # Qt's own keys that change the text, like Ctrl+V. Outside Insert mode they do nothing,
 # so only vim's commands edit there.

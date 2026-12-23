@@ -8,7 +8,7 @@ where accents belong to the letter before them.
 
 from bisect import bisect_right
 
-from side_vim._unicode_data import (
+from side_vim.text._unicode_data import (
     CLASS_STARTS,
     CLASS_VALUES,
     SWITCH_CASE,

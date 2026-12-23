@@ -1,4 +1,4 @@
-"""Write side_vim/_digraphs.py from real vim: its default digraphs, for r and Ctrl+K.
+"""Write side_vim/core/_digraphs.py from real vim: its default digraphs, for r and Ctrl+K.
 
 Run it by hand when moving to a new vim version, and commit the result:
 
@@ -13,7 +13,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-OUT = Path(__file__).resolve().parent.parent / "side_vim" / "_digraphs.py"
+OUT = Path(__file__).resolve().parent.parent / "side_vim" / "core" / "_digraphs.py"
 
 VIM_SCRIPT = """
 call writefile([json_encode(digraph_getlist(1))], '{out}')

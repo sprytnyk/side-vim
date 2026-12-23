@@ -1,7 +1,7 @@
 from PySide6.QtCore import QSignalBlocker
 from PySide6.QtGui import QClipboard, QGuiApplication
 
-from side_vim.edits import Register
+from side_vim.core.edits import Register
 
 LINEWISE_PROPERTY = "side_vim_linewise"
 

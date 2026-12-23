@@ -22,7 +22,8 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from enum import Enum
 
-from side_vim.unicode import cell_width, char_class
+from side_vim.text import Pos
+from side_vim.text.unicode import cell_width, char_class
 
 # The column `$` wants: "stay at the end of the line" while moving with j and k.
 MAXCOL = sys.maxsize
@@ -41,12 +42,6 @@ class Kind(Enum):
     EXCLUSIVE = "exclusive"  # up to, not including, the end
     INCLUSIVE = "inclusive"  # up to and including the end
     LINEWISE = "linewise"  # whole lines
-
-
-@dataclass(frozen=True, order=True)
-class Pos:
-    line: int
-    col: int
 
 
 @dataclass(frozen=True)

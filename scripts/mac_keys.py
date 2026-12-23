@@ -38,7 +38,7 @@ from PySide6.QtWidgets import QApplication, QCheckBox
 
 from side_vim import Mode
 from side_vim.__main__ import Demo, sample
-from side_vim.keys import control_modifier
+from side_vim.editor.keys import control_modifier
 
 if sys.platform != "darwin":
     sys.exit("mac_keys.py runs only on macOS.")
