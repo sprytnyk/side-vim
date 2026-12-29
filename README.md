@@ -1,11 +1,24 @@
-# side-vim
+<p align="center">
+  <img src="https://raw.githubusercontent.com/sprytnyk/side-vim/main/docs/keycap.svg" width="80" height="80" alt="">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/sprytnyk/side-vim/main/docs/wordmark-dark.svg">
+    <img src="https://raw.githubusercontent.com/sprytnyk/side-vim/main/docs/wordmark.svg" height="80" alt="side-vim">
+  </picture>
+</p>
 
-[![PyPI](https://img.shields.io/pypi/v/side-vim)](https://pypi.org/project/side-vim/)
-[![Python 3.12+](https://img.shields.io/badge/python-3.12%2B-blue)](#install)
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
-![Made in Ukraine](https://img.shields.io/badge/made_in-Ukraine-ffd700.svg?labelColor=0057b7)
-[![Linux test coverage](https://codecov.io/gh/sprytnyk/side-vim/branch/main/graph/badge.svg)](https://codecov.io/gh/sprytnyk/side-vim)
-![AI-assisted](https://img.shields.io/badge/AI-assisted-orange)
+<h1 align="center">Add Vim keys to PySide6 editors</h1>
+
+<p align="center">
+  <a href="https://pypi.org/project/side-vim/"><img src="https://img.shields.io/pypi/v/side-vim?color=007ec6" alt="Latest version on PyPI"></a>
+  <a href="#install"><img src="https://img.shields.io/badge/python-3.12%2B-6a737d" alt="Python 3.12+"></a>
+  <a href="https://github.com/sprytnyk/side-vim/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-6a737d" alt="License: MIT"></a>
+  <img src="https://img.shields.io/badge/AI-assisted-8250df" alt="AI-assisted">
+  <img src="https://img.shields.io/badge/made_in-Ukraine-ffd700.svg?labelColor=0057b7" alt="Made in Ukraine">
+  <br>
+  <a href="https://github.com/sprytnyk/side-vim/actions/workflows/coverage.yml"><img src="https://img.shields.io/github/actions/workflow/status/sprytnyk/side-vim/coverage.yml?branch=main&amp;label=tests" alt="Test status"></a>
+  <a href="https://github.com/sprytnyk/side-vim/actions/workflows/release.yml"><img src="https://img.shields.io/github/actions/workflow/status/sprytnyk/side-vim/release.yml?event=push&amp;label=PyPI%20release" alt="PyPI release status"></a>
+  <a href="https://codecov.io/gh/sprytnyk/side-vim"><img src="https://codecov.io/gh/sprytnyk/side-vim/branch/main/graph/badge.svg" alt="Linux test coverage"></a>
+</p>
 
 Vim keys for PySide6's `QPlainTextEdit`. Attach `VimMode` to an existing editor
 to add Normal, Insert, Visual and Visual Line modes.
