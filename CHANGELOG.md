@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.4.3 - 2027-01-01
+
+### Fixes
+
+- Each editor gets its own copy of the default Ukrainian key map. Changing
+  a binding in one editor no longer affects other editors, including ones
+  opened later.
+- `vim.detach()` disconnects the caret from editor updates. Qt deletes the
+  caret and controller on the next pass through the event loop.
+
+### Changes
+
+- Separate Vim commands from Qt document edits. Move the distinction
+  between an empty buffer and a single empty line into the undo history.
+- Add a script to compare each keypress, undo and redo across revisions.
+  The README explains how to run it and check editing performance.
+
 ## 0.4.2 - 2026-12-24
 
 ### Changes
