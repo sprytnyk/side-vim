@@ -124,7 +124,7 @@ class VimMode(QObject):
         self.command_hook: Callable[[], None] | None = None
         self.window_hook: Callable[[str], None] | None = None
         self.spell_hook: Callable[[str, int | None], None] | None = None
-        self.layout_map: dict[str, str] | None = UKRAINIAN
+        self.layout_map: dict[str, str] | None = UKRAINIAN.copy()
         # what Ctrl+D and Ctrl+U scroll, once a count set it (vim's 'scroll')
         self._scroll_amount: int | None = None
         self._editor = editor

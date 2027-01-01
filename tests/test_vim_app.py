@@ -330,7 +330,7 @@ def test_turning_read_only_on_in_insert_mode(editor: QPlainTextEdit) -> None:
 
 def test_the_ukrainian_layout_types_vim_keys(editor: QPlainTextEdit) -> None:
     vim = start_vim(editor, "abc def ghi")
-    assert vim.layout_map is UKRAINIAN
+    assert vim.layout_map == UKRAINIAN
     send(editor, "ц")  # w
     assert cursor_of(editor) == Pos(0, 4)
     send(editor, "вц")  # dw
@@ -344,6 +344,25 @@ def test_the_ukrainian_layout_types_vim_keys(editor: QPlainTextEdit) -> None:
     send(editor, "0мдн")  # v l y
     assert vim.mode is Mode.NORMAL
     assert vim.registers.read() == Register("ab", linewise=False)
+
+
+def test_default_layout_map_is_private_to_each_editor(
+    editor: QPlainTextEdit, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    left = start_vim(editor, "one two")
+    peer = QPlainTextEdit()
+    start_vim(peer, "one two")
+    assert left.layout_map is not None
+    monkeypatch.setitem(left.layout_map, "ц", "x")
+    send(editor, "ц")
+    assert text_of(editor) == "ne two"
+    later = QPlainTextEdit()
+    start_vim(later, "one two")
+    for other in (peer, later):
+        send(other, "ц")
+        assert text_of(other) == "one two"
+        assert cursor_of(other) == Pos(0, 4)
+    assert UKRAINIAN["ц"] == "w"
 
 
 def test_the_layout_map_can_be_changed(editor: QPlainTextEdit) -> None:
