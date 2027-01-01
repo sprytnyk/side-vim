@@ -108,7 +108,7 @@ Import `Mode` from `side_vim` to compare `vim.mode` with `Mode.NORMAL`,
 | `vim.spell_hook = callback` | Calls `callback(command, count)`, for example `("z=", None)` or `("]s", 2)`. |
 | `vim.normal()` | Leave Insert or Visual mode as with Esc. |
 | `vim.set_enabled(False)` | Restore the plain editor. Pass `True` to resume in Normal mode. Read the state with `vim.enabled`. |
-| `vim.detach()` | Remove Vim permanently from this editor. |
+| `vim.detach()` | Disconnect Vim permanently. Qt deletes the controller and caret on the next event loop pass. |
 
 If a `mode_changed` callback switches documents, reloads the text or changes
 the lines being edited, side-vim cancels the edit.
@@ -191,8 +191,9 @@ These differences apply to Vim 9.1 with its default settings.
 - Outside Insert mode, Ukrainian letters work as the Latin keys in the same
   positions. For example, `ц` acts as `w`. Punctuation, `ґ` and the character
   after `r` stay as typed. Use the English layout for `/`. Set `vim.layout_map`
-  to your own dictionary or use `None` to disable mapping. Import `UKRAINIAN`
-  from `side_vim` to restore the default.
+  to your own dictionary or use `None` to disable mapping. Each editor starts
+  with a separate copy. To reset it, import `UKRAINIAN` from `side_vim` and
+  set `vim.layout_map = UKRAINIAN.copy()`.
 - Joined emoji and flags count as one character. `r Ctrl+E` and `r Ctrl+Y`
   copy combining accents with their letters. Apps can use `split_clusters`,
   `utf16_len` and `char_class` from `side_vim` for the same text handling.
@@ -206,6 +207,33 @@ These differences apply to Vim 9.1 with its default settings.
   `Ctrl+F` and `Ctrl+E` still move the cursor to the line Vim would choose.
 
 ## Develop
+
+### Where to make a change
+
+| Task | Start in `side_vim/` |
+| --- | --- |
+| Handle Qt events and app hooks | `vim.py` |
+| Recognize commands and calculate motion ranges | `core/parser.py`, `core/motions.py` |
+| Count characters and convert Qt positions | `text/lines.py` |
+| Move, search or scroll | `services/navigation.py`, `editor/viewport.py` |
+| Switch modes or run an operator | `services/modes.py`, `services/operators.py` |
+| Plan and apply edits | `editor/editing.py`, `editor/repository.py` |
+| Group typing and track undo steps | `editor/insert.py`, `editor/undo.py` |
+
+### Check a change
+
+```sh
+uv --no-cache run --offline --no-sync python -m scripts.compare_behavior --base HEAD
+uv --no-cache run --offline --no-sync python -m scripts.dev_report --samples 11
+```
+
+The first command replays the saved cases against both versions in offscreen
+Qt. It compares the starting state and each key, then tries undo and redo.
+For scroll cases that start beyond Qt's last full page, both versions start
+on that last page. The scrolling unit tests check Vim's full range.
+The second compares median timings for common operations.
+
+### Other commands
 
 ```sh
 uv sync --locked
