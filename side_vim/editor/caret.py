@@ -31,6 +31,10 @@ class Caret(QWidget):
         self.hide()
         editor.updateRequest.connect(self._on_update_request)
 
+    def detach(self) -> None:
+        self._editor.updateRequest.disconnect(self._on_update_request)
+        self.deleteLater()
+
     @property
     def position(self) -> int | None:
         """The Qt position of the character it's on, or None when hidden."""

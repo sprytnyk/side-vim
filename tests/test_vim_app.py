@@ -32,6 +32,7 @@ from PySide6.QtWidgets import (
 from qtkeys import cursor_of, plain, put_cursor, send, start_vim, text_of, type_text
 
 from side_vim import UKRAINIAN, Mode, Register, VimMode
+from side_vim.editor.caret import Caret
 from side_vim.keys import IS_MAC, control_modifier
 from side_vim.motions import Pos
 from side_vim.parser import NORMAL_ACTIONS, OPERATORS, VISUAL_ACTIONS
@@ -617,6 +618,25 @@ def test_rehighlight_on_mode_change_keeps_visual_delete(
     send(editor, "wved")
     assert text_of(editor) == "pay "
     assert vim.mode is Mode.NORMAL
+    assert qt_errors == []
+
+
+def test_detach_releases_editor_connections_and_children(
+    editor: QPlainTextEdit, qapp: QApplication, qt_errors: list[str]
+) -> None:
+    signal = SIGNAL("updateRequest(QRect,int)")
+    initial = editor.receivers(signal)
+    for keys in ("v", "ix", "x"):
+        vim = start_vim(editor, "abc")
+        send(editor, keys)
+        vim.detach()
+        assert editor.receivers(signal) == initial
+        qapp.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+        assert not editor.findChildren(Caret)
+        assert not editor.findChildren(VimMode)
+        vim.detach()
+        vim.set_enabled(True)
+        assert not vim.enabled
     assert qt_errors == []
 
 

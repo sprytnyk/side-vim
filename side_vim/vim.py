@@ -229,6 +229,8 @@ class VimMode(QObject):
         self._editor.viewport().removeEventFilter(self)
         self._editor.cursorPositionChanged.disconnect(self._on_cursor_moved)
         self._editor.selectionChanged.disconnect(self._on_cursor_moved)
+        self._caret.detach()
+        self.deleteLater()
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:
         if not self.enabled:
