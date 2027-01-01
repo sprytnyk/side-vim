@@ -33,6 +33,25 @@ Requires Python 3.12+ and PySide6 6.8+. The package installs PySide6-Essentials.
 uv add side-vim
 ```
 
+You can also download the wheel from the
+[latest GitHub release](https://github.com/sprytnyk/side-vim/releases/latest).
+
+<details>
+<summary>Verify a download</summary>
+
+Save `SHA256SUMS` and `SHA256SUMS.asc` from the same release beside the
+wheel. With the signing key in your GnuPG keyring, run this command in
+that directory using GNU `sha256sum`.
+
+```sh
+gpg --verify SHA256SUMS.asc SHA256SUMS && sha256sum --ignore-missing -c SHA256SUMS
+```
+
+</details>
+
+To install the wheel, run `uv add /path/to/side_vim-X.Y.Z-py3-none-any.whl`
+in your project directory. Use the actual path and version.
+
 ## Usage
 
 ```python

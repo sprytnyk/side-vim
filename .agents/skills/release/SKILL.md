@@ -91,7 +91,8 @@ changed, ask the user to run `make mac-keys` on a Mac and share the result.
 Confirm the `pypi` environment requires a reviewer. Check that PyPI trusts
 the `release.yml` workflow in `sprytnyk/side-vim` with that environment.
 
-Update `CHANGELOG.md` in the commits that introduce each change. Before
+Update `CHANGELOG.md` in the commits that introduce each change. Use the
+release note categories as `###` headings under each version. Before
 building, CI compares the first `## X.Y.Z - YYYY-MM-DD` heading with the
 tag. Stop if the version differs or entries are missing. Show the version
 and entries to the user. Wait for approval before tagging.
@@ -225,15 +226,35 @@ key. Never replace an invalid signature.
 
 ## Write the release notes
 
-Use `git log PREVIOUS_TAG.."$commit"` to cover all changes since the last
-stable release, including changes from failed releases. Check existing
-notes against this history. Keep the user's edits. Create
-`dist/vX.Y.Z/RELEASE_NOTES.md` only if missing.
+Review `git log PREVIOUS_TAG.."$commit"`, including changes from failed releases.
+For a first release, use the full history. Check existing notes against
+that history and keep the user's edits. Create `dist/vX.Y.Z/RELEASE_NOTES.md`
+only if missing.
 
-Start with breaking changes and required actions. Cover features, fixes,
-removals and other changes users will see. Include both tags in the
-[full changelog](https://github.com/sprytnyk/side-vim/compare/PREVIOUS_TAG...vX.Y.Z).
-Use the reviewed changelog entries and link to the PyPI release.
+Use `### Breaking changes`, `### Added`, `### Fixed` and `### Changed` in
+that order. Skip empty sections. Lead with any required action. Write one
+short bullet per change users will notice. Skip introductions, internal
+work and routine dependency updates. Keep installation steps in the README.
+
+Use the reviewed `CHANGELOG.md` entries.
+
+End with this Markdown. Use the actual tags and the version without `v` for PyPI.
+For a first release, omit the separator and the full changelog link.
+
+````md
+### Verify a download
+
+Put `SHA256SUMS` and `SHA256SUMS.asc` in the same directory as the wheel.
+With the signing key in your GnuPG keyring, run this command there using
+GNU `sha256sum`.
+
+```sh
+gpg --verify SHA256SUMS.asc SHA256SUMS && sha256sum --ignore-missing -c SHA256SUMS
+```
+
+[PyPI](https://pypi.org/project/side-vim/X.Y.Z/) · [Full changelog from PREVIOUS_TAG to vX.Y.Z](https://github.com/sprytnyk/side-vim/compare/PREVIOUS_TAG...vX.Y.Z)
+````
+
 Get separate approval to publish on GitHub.
 
 ## Publish on GitHub
