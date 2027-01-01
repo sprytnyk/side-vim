@@ -4,13 +4,11 @@ The cases in tests/cases/replace.json check the rest against vim 9.1. Expected r
 marked "vim" here were checked by typing into vim 9.1 (`vim -u NONE`) in a terminal.
 """
 
-from collections.abc import Iterator
-
 import pytest
 from PySide6.QtCore import QEvent, Qt
 from PySide6.QtGui import QInputMethodEvent, QKeyEvent
-from PySide6.QtWidgets import QApplication, QPlainTextEdit, QVBoxLayout, QWidget
-from qtkeys import cursor_of, send, start_vim, text_of
+from PySide6.QtWidgets import QApplication, QPlainTextEdit
+from qtkeys import KeyWindow, cursor_of, send, start_vim, text_of
 
 from side_vim import Mode, Register
 from side_vim.keys import control_modifier
@@ -90,6 +88,22 @@ def test_copy_past_a_short_line(
     assert text_of(editor) == text
 
 
+@pytest.mark.parametrize(
+    ("original", "char", "replaced"),
+    [("ab\ncd", "😀", "😀😀\n😀😀"), ("😀😀\n\n😀😀", "x", "xx\n\nxx")],
+)
+def test_multiline_replacement_changes_utf16_lengths(
+    editor: QPlainTextEdit, original: str, char: str, replaced: str
+) -> None:
+    vim = start_vim(editor, original)
+    for keys, expected in [(f"VGr{char}", replaced), ("u", original), ("<C-r>", replaced)]:
+        send(editor, keys)
+        assert text_of(editor) == expected
+        assert cursor_of(editor) == Pos(0, 0)
+        assert vim.mode is Mode.NORMAL
+        assert vim.registers.read() == Register()
+
+
 def test_visual_r_with_a_carriage_return_keeps_the_selection(editor: QPlainTextEdit) -> None:
     """vim puts in "\\r" characters there, which Qt can't hold. Like a cancelled r, the
     selection stays."""
@@ -160,30 +174,7 @@ def test_pending_signal_for_r(editor: QPlainTextEdit) -> None:
     assert text_of(editor) == "AAë def"
 
 
-class Window(QWidget):
-    """An editor in a window that records the keys the editor passed on."""
-
-    def __init__(self) -> None:
-        super().__init__()
-        self.editor = QPlainTextEdit(self)
-        layout = QVBoxLayout(self)
-        layout.addWidget(self.editor)
-        self.passed_on: list[int] = []
-
-    def keyPressEvent(self, event: QKeyEvent) -> None:
-        self.passed_on.append(event.key())
-
-
-@pytest.fixture
-def window(qapp: QApplication) -> Iterator[Window]:
-    w = Window()
-    w.show()
-    yield w
-    w.close()
-    w.deleteLater()
-
-
-def test_esc_after_r_stays_with_vim(window: Window) -> None:
+def test_esc_after_r_stays_with_vim(window: KeyWindow) -> None:
     vim = start_vim(window.editor, "abc def")
     hook_calls: list[None] = []
     vim.escape_hook = lambda: bool(hook_calls.append(None))

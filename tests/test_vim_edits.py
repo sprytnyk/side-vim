@@ -22,10 +22,6 @@ UA = "\U0001f1fa\U0001f1e6"
 E_ACUTE = "e\u0301"
 
 
-def run(editor: QPlainTextEdit, keys: str) -> None:
-    send(editor, keys.replace("|", ""))
-
-
 @pytest.mark.parametrize(
     ("text", "line", "col", "keys", "expected", "cursor"),
     [
@@ -42,7 +38,7 @@ def test_vim(
     cursor: tuple[int, int],
 ) -> None:
     vim = start_vim(editor, text, line, col)
-    run(editor, keys)
+    send(editor, keys.replace("|", ""))
     assert text_of(editor) == expected
     assert cursor_of(editor) == Pos(*cursor)
     assert vim.mode is Mode.NORMAL
@@ -88,7 +84,7 @@ def test_whole_characters(
     cursor: tuple[int, int],
 ) -> None:
     start_vim(editor, text, line, col)
-    run(editor, keys)
+    send(editor, keys.replace("|", ""))
     assert text_of(editor) == expected
     assert cursor_of(editor) == Pos(*cursor)
 
@@ -230,6 +226,19 @@ def test_new_text_from_the_app_has_nothing_to_undo(editor: QPlainTextEdit) -> No
     assert text_of(editor) == "new text"
 
 
+def test_deleting_the_last_empty_line_has_its_own_undo_step(editor: QPlainTextEdit) -> None:
+    vim = start_vim(editor, "a")
+    for keys, expected in [("x", ""), ("dd", ""), ("u", ""), ("u", "a"), ("<C-r>", "")]:
+        send(editor, keys)
+        assert text_of(editor) == expected
+        assert cursor_of(editor) == Pos(0, 0)
+    assert vim.registers.read() == Register("\n", linewise=True)
+    send(editor, "<C-r>u")
+    assert text_of(editor) == ""
+    send(editor, "u")
+    assert text_of(editor) == "a"
+
+
 def test_silent_reload_discards_vim_only_undo_step(editor: QPlainTextEdit) -> None:
     start_vim(editor, "a")
     send(editor, "xdd")
@@ -309,6 +318,24 @@ def test_editors_can_share_a_private_register(qapp: QApplication) -> None:
     assert text_of(c) == "tthree"
     assert first.registers is second.registers
     assert third.registers is not shared
+
+
+def test_switch_registers_between_commands(editor: QPlainTextEdit) -> None:
+    vim = start_vim(editor, "one two")
+    original = vim.registers
+    send(editor, "yw")
+    vim.registers = RegisterStore()
+    send(editor, "wcwX<Esc>")
+    assert original.read() == Register("one ")
+    assert vim.registers.read() == Register("two")
+    assert text_of(editor) == "one X"
+    assert cursor_of(editor) == Pos(0, 4)
+    send(editor, "u")
+    assert text_of(editor) == "one two"
+    assert cursor_of(editor) == Pos(0, 4)
+    vim.registers = original
+    send(editor, "P")
+    assert text_of(editor) == "one one two"
 
 
 def test_clipboard_setting_stays_with_the_editor(qapp: QApplication) -> None:
@@ -768,6 +795,19 @@ def test_switching_documents_in_insert_mode(
         vim.detach()
     assert text_of(editor) == "xold"
     assert not replacement.isUndoAvailable()
+    if finish == "detach":
+        vim = VimMode(editor, registers=RegisterStore())
+    elif finish == "disable":
+        vim.set_enabled(True)
+    send(editor, "0cwnew<Esc>")
+    assert text_of(editor) == "new"
+    assert vim.registers.read() == Register("xold")
+    send(editor, "u")
+    assert text_of(editor) == "xold"
+    assert cursor_of(editor) == Pos(0, 0)
+    assert not replacement.isUndoAvailable()
+    send(editor, "<C-r>")
+    assert text_of(editor) == "new"
     if shared:
         assert previous.toPlainText() == "xold"
         shiboken6.delete(previous)

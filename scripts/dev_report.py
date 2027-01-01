@@ -147,10 +147,10 @@ def measure(samples: int) -> dict[str, list[float]]:
     return results
 
 
-def run(source: Path, samples: int) -> dict[str, list[float]]:
+def run_worker(source: Path, script: str, *args: str) -> bytes:
     with TemporaryDirectory() as home:
-        output = subprocess.check_output(
-            [sys.executable, "-I", "-B", __file__, "--worker", "--samples", str(samples)],
+        return subprocess.check_output(
+            [sys.executable, "-I", "-B", script, "--worker", *args],
             cwd=source,
             env={
                 "HOME": home,
@@ -161,7 +161,10 @@ def run(source: Path, samples: int) -> dict[str, list[float]]:
                 "QT_QPA_PLATFORM": "offscreen",
             },
         )
-    return json.loads(output)
+
+
+def run(source: Path, samples: int) -> dict[str, list[float]]:
+    return json.loads(run_worker(source, __file__, "--samples", str(samples)))
 
 
 def duration(ns: float) -> str:

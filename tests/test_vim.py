@@ -20,8 +20,8 @@ from PySide6.QtGui import (
     QTextCursor,
 )
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QPlainTextEdit, QVBoxLayout, QWidget
-from qtkeys import cursor_of, put_cursor, send, start_vim, text_of, type_text
+from PySide6.QtWidgets import QApplication, QPlainTextEdit
+from qtkeys import KeyWindow, cursor_of, put_cursor, send, start_vim, text_of, type_text
 
 from side_vim import Mode, VimMode
 from side_vim.keys import IS_MAC, control_modifier
@@ -33,33 +33,19 @@ FAMILY = "\U0001f468‍\U0001f469‍\U0001f467"
 UA = "\U0001f1fa\U0001f1e6"
 
 
-class Window(QWidget):
-    """An editor in a window that records the keys the editor passed on."""
-
-    def __init__(self) -> None:
-        super().__init__()
-        self.editor = QPlainTextEdit(self)
-        self.editor.setTabStopDistance(self.editor.fontMetrics().horizontalAdvance(" ") * 8)
-        layout = QVBoxLayout(self)
-        layout.addWidget(self.editor)
-        self.passed_on: list[int] = []
-        self.resize(600, 300)
-
-    def keyPressEvent(self, event: QKeyEvent) -> None:
-        self.passed_on.append(event.key())
+@pytest.fixture
+def window(qapp: QApplication) -> Iterator[KeyWindow]:
+    window = KeyWindow()
+    window.editor.setTabStopDistance(window.editor.fontMetrics().horizontalAdvance(" ") * 8)
+    window.resize(600, 300)
+    window.show()
+    yield window
+    window.close()
+    window.deleteLater()
 
 
 @pytest.fixture
-def window(qapp: QApplication) -> Iterator[Window]:
-    w = Window()
-    w.show()
-    yield w
-    w.close()
-    w.deleteLater()
-
-
-@pytest.fixture
-def editor(window: Window) -> QPlainTextEdit:
+def editor(window: KeyWindow) -> QPlainTextEdit:
     return window.editor
 
 
@@ -317,13 +303,13 @@ def test_insert_mode_cursor_can_sit_after_the_last_character(editor: QPlainTextE
     assert cursor_of(editor) == Pos(0, 3)
 
 
-def test_esc_with_nothing_pending_goes_to_the_app(window: Window) -> None:
+def test_esc_with_nothing_pending_goes_to_the_app(window: KeyWindow) -> None:
     start_vim(window.editor, "abc")
     send(window.editor, "<Esc>")
     assert window.passed_on == [Qt.Key.Key_Escape]
 
 
-def test_esc_cancels_pending_keys(window: Window) -> None:
+def test_esc_cancels_pending_keys(window: KeyWindow) -> None:
     vim = start_vim(window.editor, "abc def ghi")
     send(window.editor, "2<Esc>w")
     assert window.passed_on == []
@@ -331,7 +317,7 @@ def test_esc_cancels_pending_keys(window: Window) -> None:
     assert vim.mode is Mode.NORMAL
 
 
-def test_esc_in_insert_mode_stays_with_vim(window: Window) -> None:
+def test_esc_in_insert_mode_stays_with_vim(window: KeyWindow) -> None:
     start_vim(window.editor, "abc")
     send(window.editor, "i<Esc>")
     assert window.passed_on == []
@@ -549,7 +535,7 @@ def test_set_enabled_drops_pending_keys(editor: QPlainTextEdit) -> None:
     assert cursor_of(editor) == Pos(0, 4)
 
 
-def test_disabled_esc_goes_to_the_app(window: Window) -> None:
+def test_disabled_esc_goes_to_the_app(window: KeyWindow) -> None:
     vim = start_vim(window.editor, "abc")
     send(window.editor, "i")
     vim.set_enabled(False)

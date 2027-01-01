@@ -11,7 +11,6 @@ from PySide6.QtCore import SIGNAL, QEvent, QKeyCombination, QObject, Qt
 from PySide6.QtGui import (
     QFocusEvent,
     QFont,
-    QKeyEvent,
     QKeySequence,
     QPaintEvent,
     QRegion,
@@ -22,14 +21,8 @@ from PySide6.QtGui import (
     QTextDocument,
 )
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import (
-    QApplication,
-    QPlainTextDocumentLayout,
-    QPlainTextEdit,
-    QVBoxLayout,
-    QWidget,
-)
-from qtkeys import cursor_of, plain, put_cursor, send, start_vim, text_of, type_text
+from PySide6.QtWidgets import QApplication, QPlainTextDocumentLayout, QPlainTextEdit
+from qtkeys import KeyWindow, cursor_of, plain, put_cursor, send, start_vim, text_of, type_text
 
 from side_vim import UKRAINIAN, Mode, Register, VimMode
 from side_vim.editor.caret import Caret
@@ -182,29 +175,7 @@ def test_spelling_commands_call_the_spell_hook(editor: QPlainTextEdit) -> None:
     assert len(calls) == 6  # Insert mode: typed
 
 
-class Window(QWidget):
-    """An editor in a window that records the keys the editor passed on."""
-
-    def __init__(self) -> None:
-        super().__init__()
-        self.editor = QPlainTextEdit(self)
-        QVBoxLayout(self).addWidget(self.editor)
-        self.passed_on: list[int] = []
-
-    def keyPressEvent(self, event: QKeyEvent) -> None:
-        self.passed_on.append(event.key())
-
-
-@pytest.fixture
-def window(qapp: QApplication) -> Iterator[Window]:
-    w = Window()
-    w.show()
-    yield w
-    w.close()
-    w.deleteLater()
-
-
-def test_the_esc_hook_comes_first(window: Window) -> None:
+def test_the_esc_hook_comes_first(window: KeyWindow) -> None:
     vim = start_vim(window.editor, "abc")
     used = [True]
     calls: list[Mode] = []
@@ -378,7 +349,7 @@ def test_the_layout_map_can_be_changed(editor: QPlainTextEdit) -> None:
 
 
 def test_ctrl_and_the_ukrainian_layout_win_over_app_shortcuts(qapp: QApplication) -> None:
-    window = Window()
+    window = KeyWindow()
     fired: list[str] = []
     shortcut = QShortcut(QKeySequence(QKeyCombination(control_modifier(), Qt.Key.Key_R)), window)
     shortcut.activated.connect(lambda: fired.append("Ctrl+R"))
@@ -395,7 +366,7 @@ def test_ctrl_and_the_ukrainian_layout_win_over_app_shortcuts(qapp: QApplication
 
 
 def test_the_key_after_ctrl_w_wins_over_app_shortcuts(qapp: QApplication) -> None:
-    window = Window()
+    window = KeyWindow()
     fired: list[str] = []
     shortcut = QShortcut(QKeySequence(QKeyCombination(control_modifier(), Qt.Key.Key_L)), window)
     shortcut.activated.connect(lambda: fired.append("Ctrl+L"))
@@ -418,7 +389,7 @@ def test_the_key_after_ctrl_w_wins_over_app_shortcuts(qapp: QApplication) -> Non
 def test_alt_keys_go_to_app_shortcuts_first(qapp: QApplication) -> None:
     """Like gvim's winaltkeys=menu: Alt+H can open a Help menu. side-vim has no Alt keys,
     so an Alt key that no shortcut uses does nothing, and Normal mode types no text."""
-    window = Window()
+    window = KeyWindow()
     fired: list[str] = []
     alt_h = QKeySequence(QKeyCombination(Qt.KeyboardModifier.AltModifier, Qt.Key.Key_H))
     QShortcut(alt_h, window).activated.connect(lambda: fired.append("Alt+H"))

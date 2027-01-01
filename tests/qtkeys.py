@@ -1,9 +1,12 @@
 """Send keys to a widget the way a user types them, written in vim notation."""
 
+from collections.abc import Iterator
+from contextlib import contextmanager
+
 from PySide6.QtCore import QEvent, Qt
 from PySide6.QtGui import QKeyEvent
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QPlainTextEdit, QWidget
+from PySide6.QtWidgets import QApplication, QPlainTextEdit, QVBoxLayout, QWidget
 
 from side_vim import RegisterStore, VimMode
 from side_vim.keys import control_modifier
@@ -31,6 +34,19 @@ MODIFIERS = {
     "A": Qt.KeyboardModifier.AltModifier,
     "M": Qt.KeyboardModifier.MetaModifier,
 }
+
+
+class KeyWindow(QWidget):
+    """An editor in a window that records the keys the editor passed on."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.editor = QPlainTextEdit(self)
+        QVBoxLayout(self).addWidget(self.editor)
+        self.passed_on: list[int] = []
+
+    def keyPressEvent(self, event: QKeyEvent) -> None:
+        self.passed_on.append(event.key())
 
 
 def press(widget: QWidget, token: str) -> None:
@@ -92,3 +108,30 @@ def start_vim(editor: QPlainTextEdit, text: str, line: int = 0, col: int = 0) ->
     vim = VimMode(editor, registers=RegisterStore())
     put_cursor(editor, Pos(line, col))
     return vim
+
+
+@contextmanager
+def case_editor(case: dict) -> Iterator[tuple[QPlainTextEdit, VimMode]]:
+    editor = QPlainTextEdit()
+    editor.setTabStopDistance(editor.fontMetrics().horizontalAdvance(" ") * 8)
+    editor.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
+    editor.resize(800, 300)
+    editor.show()
+    try:
+        vim = start_vim(editor, case["text"], *case["cursor"])
+        if "height" in case:
+            height = case["height"] * editor.fontMetrics().lineSpacing()
+            editor.resize(800, height + 2 * editor.frameWidth() + 10)
+            top = min(case["top"], editor.blockCount() - case["height"])
+            editor.verticalScrollBar().setValue(top)
+            assert editor.firstVisibleBlock().blockNumber() == top
+            assert editor.verticalScrollBar().pageStep() == case["height"]
+        if "search" in case:
+            search = case["search"]
+            vim.set_search(search["text"], search["forward"])
+            if not search["jump"]:
+                put_cursor(editor, Pos(*case["cursor"]))
+        yield editor, vim
+    finally:
+        editor.close()
+        editor.deleteLater()

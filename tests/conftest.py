@@ -11,6 +11,7 @@ import pytest
 import shiboken6
 from PySide6.QtCore import QEvent, QMessageLogContext, QtMsgType, qInstallMessageHandler
 from PySide6.QtWidgets import QApplication, QPlainTextEdit
+from qtkeys import KeyWindow
 
 
 @pytest.fixture(scope="session")
@@ -64,6 +65,15 @@ def qt_errors(monkeypatch: pytest.MonkeyPatch) -> Iterator[list[str]]:
     previous = qInstallMessageHandler(on_message)
     yield found
     qInstallMessageHandler(previous)
+
+
+@pytest.fixture
+def window(qapp: QApplication) -> Iterator[KeyWindow]:
+    window = KeyWindow()
+    window.show()
+    yield window
+    window.close()
+    window.deleteLater()
 
 
 @pytest.fixture

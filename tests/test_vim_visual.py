@@ -13,10 +13,10 @@ from collections.abc import Iterator
 
 import pytest
 from PySide6.QtCore import QPoint, Qt
-from PySide6.QtGui import QGuiApplication, QKeyEvent, QTextCursor
+from PySide6.QtGui import QGuiApplication, QTextCursor
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QPlainTextEdit, QVBoxLayout, QWidget
-from qtkeys import cursor_of, plain, send, start_vim, text_of
+from PySide6.QtWidgets import QApplication, QPlainTextEdit
+from qtkeys import KeyWindow, cursor_of, plain, send, start_vim, text_of
 
 from side_vim import Mode, Register, VimMode
 from side_vim.caret import char_width
@@ -26,10 +26,6 @@ from side_vim.text import Lines
 T = "ab cd ef\n  gh ij\nkl"
 FAMILY = "\U0001f468\u200d\U0001f469\u200d\U0001f467"
 UA = "\U0001f1fa\U0001f1e6"
-
-
-def run(editor: QPlainTextEdit, keys: str) -> None:
-    send(editor, keys.replace("|", ""))
 
 
 @pytest.mark.parametrize(
@@ -62,7 +58,7 @@ def test_whole_characters(
     register: tuple[str, bool],
 ) -> None:
     vim = start_vim(editor, text, line, col)
-    run(editor, keys)
+    send(editor, keys.replace("|", ""))
     assert text_of(editor) == expected
     assert cursor_of(editor) == Pos(*cursor)
     assert vim.registers.read() == Register(*register)
@@ -217,23 +213,7 @@ def test_counts_and_pending_keys(editor: QPlainTextEdit) -> None:
     assert vim.registers.read() == Register("ab cd ef\n  g", linewise=False)
 
 
-class Window(QWidget):
-    """An editor in a window that records the keys the editor passed on."""
-
-    def __init__(self) -> None:
-        super().__init__()
-        self.editor = QPlainTextEdit(self)
-        layout = QVBoxLayout(self)
-        layout.addWidget(self.editor)
-        self.passed_on: list[int] = []
-
-    def keyPressEvent(self, event: QKeyEvent) -> None:
-        self.passed_on.append(event.key())
-
-
-def test_esc_in_visual_mode_stays_with_vim(qapp: QApplication) -> None:
-    window = Window()
-    window.show()
+def test_esc_in_visual_mode_stays_with_vim(window: KeyWindow) -> None:
     vim = start_vim(window.editor, T)
     send(window.editor, "v<Esc>")
     assert vim.mode is Mode.NORMAL
@@ -244,8 +224,6 @@ def test_esc_in_visual_mode_stays_with_vim(qapp: QApplication) -> None:
     window.passed_on.clear()
     send(window.editor, "<Esc>")
     assert window.passed_on == [Qt.Key.Key_Escape]
-    window.close()
-    window.deleteLater()
 
 
 LEFT = Qt.MouseButton.LeftButton
