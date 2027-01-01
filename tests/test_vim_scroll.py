@@ -13,6 +13,7 @@ from PySide6.QtWidgets import QApplication, QPlainTextEdit, QVBoxLayout, QWidget
 from qtkeys import cursor_of, put_cursor, send
 
 from side_vim import Mode, VimMode
+from side_vim.editor.viewport import Viewport
 from side_vim.keys import IS_MAC, control_modifier
 from side_vim.motions import Pos
 
@@ -54,14 +55,23 @@ def top_of(editor: QPlainTextEdit) -> int:
 
 def test_scroll_to_a_line_after_a_wrapped_line(editor: QPlainTextEdit) -> None:
     editor.setPlainText("word " * 80 + "\n" + TEXT)
-    vim = VimMode(editor)
+    viewport = Viewport(editor)
     first = editor.document().firstBlock()
     editor.blockBoundingGeometry(first)
     assert first.lineCount() > 1
-    vim._scroll_to(2)
+    viewport.scroll_to(2)
     assert top_of(editor) == 2
     assert editor.verticalScrollBar().value() == first.lineCount() + 1
-    assert vim._view()[2] == MAX_TOP + 1
+    assert viewport.view()[2] == MAX_TOP + 1
+
+
+@pytest.mark.parametrize("top", [0, 12, MAX_TOP])
+def test_viewport_matches_eleven_line_window(editor: QPlainTextEdit, top: int) -> None:
+    editor.verticalScrollBar().setValue(top)
+    assert editor.verticalScrollBar().pageStep() == 11
+    viewport = Viewport(editor)
+    assert viewport.view() == (top, 11, MAX_TOP)
+    assert viewport.visible() == (top, top + 10, 11)
 
 
 def test_the_column_j_and_k_aim_for_stays(editor: QPlainTextEdit) -> None:

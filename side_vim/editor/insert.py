@@ -19,18 +19,16 @@ class InsertSession:
         self._editor = cursor.editor
         document = self._editor.document()
         self.document = document
-        history.check(document)
+        self._step = UndoStep(saved, history.has_no_lines(document))
         self.count = count  # how many times the typed text goes in, like `3ix<Esc>`
         self.open_line = open_line  # o and O open a new line for every repeat
         self.size = document.characterCount()
         self.origin = document.toRawText() if document.isUndoAvailable() else None
-        self.saved = saved  # where `u` puts the cursor back; None: where typing starts
         self.start_pos = 0  # the Qt position where typing started
         self.before = b""  # the document as UTF-16 then
         self.undo_steps = 0
         self._merged_with_previous = False
         self.redo_became_available = False
-        self.no_lines = history.no_lines
         self.edited = False  # the text changed during the session, even if back as it was
 
     def start(self, lines: DocumentLines, pos: Pos, name: str) -> None:
@@ -83,13 +81,12 @@ class InsertSession:
             # no new undo step for this change: Qt added it to the one before
             self._merged_with_previous = True
         self.edited = True
-        if self.saved is None:
+        if self._step.cursor is None:
             # the session's own document: the editor may show another one by now, or be
             # half gone, as when the app quits in Insert mode
-            self.saved = DocumentLines(self.document).from_qt(position)
+            self._step.cursor = DocumentLines(self.document).from_qt(position)
 
     def finish(self) -> None:
-        history = self._history
         document = self.document
         one_step = self.undo_steps == 1 and not self._merged_with_previous
         if self.redo_became_available or not document.isUndoRedoEnabled():
@@ -100,16 +97,7 @@ class InsertSession:
             changed = True
         else:
             changed = self._regroup()
-        if changed is None:
-            history.clear()
-        elif changed:
-            history.record(UndoStep(self.saved, self.no_lines))
-        elif self.edited and self.no_lines:
-            # typed and deleted again: Qt has no step, but vim's goes back to no lines
-            history.record(UndoStep(self.saved, True, in_qt=False))
-        if self.edited:
-            history.no_lines = False
-        history.sync(document)
+        self._history.finish_insert(document, self._step, edited=self.edited, changed=changed)
 
     def _regroup(self) -> bool | None:
         document = self.document

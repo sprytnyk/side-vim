@@ -18,6 +18,7 @@ from qtkeys import cursor_of, plain, put_cursor, send, start_vim, text_of, type_
 from test_motions_fuzz import CHARS, delete, random_lines, whole
 
 from side_vim import Mode, Register, VimMode
+from side_vim.editor.viewport import Viewport
 from side_vim.edits import visual_start
 from side_vim.motions import (
     MOTIONS,
@@ -653,6 +654,7 @@ def long_lines(rng: random.Random) -> list[tuple[str, ...]]:
 @pytest.mark.parametrize("seed", range(SEED_COUNT))
 def test_scrolling_matches_the_model(editor: QPlainTextEdit, seed: int) -> None:
     rng = random.Random(8000 + seed)
+    viewport = Viewport(editor)
     keys = sorted(SCROLL_KEYS)
     for _ in range(4):
         lines = long_lines(rng)
@@ -661,7 +663,7 @@ def test_scrolling_matches_the_model(editor: QPlainTextEdit, seed: int) -> None:
         want: int | None = None
         amount: int | None = None
         for _ in range(10):
-            top, height, max_top = vim._view()
+            top, height, max_top = viewport.view()
             pos = cursor_of(editor)
             key = rng.choice(keys)
             count = rng.choice((None, None, 2, 5))
@@ -684,7 +686,7 @@ def test_scrolling_matches_the_model(editor: QPlainTextEdit, seed: int) -> None:
             amount = scrolled.amount
             assert editor.firstVisibleBlock().blockNumber() == scrolled.top, what
             # lines with emoji can be taller: the cursor stays on a line fully on screen
-            first, last, _ = vim._visible()
+            first, last, _ = viewport.visible()
             line = min(max(scrolled.line, first), last)
             if not scrolled.keep_column:
                 expected = Pos(line, first_non_blank(lines[line]))

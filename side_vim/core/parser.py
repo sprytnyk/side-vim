@@ -284,18 +284,19 @@ def _read_literal(keys: list[str], i: int) -> str | _Pending | None:
         char = _typed(keys[i])
         return _literal(char) if char is not None and i + 1 == len(keys) else None
     base, size = CODES[prefix]
-    j = i + len(prefix)
-    while j < len(keys) and j - i - len(prefix) < size and _is_digit(keys[j], base):
-        j += 1
-    code = "".join(keys[i + len(prefix) : j])
+    start = i + len(prefix)
+    end = start
+    while end < len(keys) and end < start + size and _is_digit(keys[end], base):
+        end += 1
+    code = "".join(keys[start:end])
     if len(code) < size:
-        if j == len(keys):
+        if end == len(keys):
             return PENDING
         if not code:
-            char = _typed(keys[j])
-            return _literal(char) if char is not None and j + 1 == len(keys) else None
-        j += 1  # the key that ended the code
-    if j != len(keys):
+            char = _typed(keys[end])
+            return _literal(char) if char is not None and end + 1 == len(keys) else None
+        end += 1
+    if end != len(keys):
         return None
     number = int(code, base)
     if prefix not in ("u", "U"):
@@ -341,11 +342,10 @@ def _read_count(keys: list[str], i: int) -> tuple[int | None, int]:
     motion."""
     if i >= len(keys) or keys[i] not in "123456789" or len(keys[i]) != 1:
         return None, i
-    digits = ""
+    start = i
     while i < len(keys) and len(keys[i]) == 1 and keys[i] in "0123456789":
-        digits += keys[i]
         i += 1
-    return int(digits), i
+    return int("".join(keys[start:i])), i
 
 
 def _read_motion(keys: list[str], i: int) -> str | _Pending | None:

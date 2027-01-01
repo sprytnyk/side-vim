@@ -361,7 +361,10 @@ def _word_motion(
     # "cw" on a word works like "ce": the blanks after the word stay
     if not word_end and op == "c" and cur.char() not in ("", *BLANKS):
         inclusive = word_end = stop = True
-    _ = _end_word(cur, n, stop) if word_end else _fwd_word(cur, n, eol=op is not None)
+    if word_end:
+        _end_word(cur, n, stop)
+    else:
+        _fwd_word(cur, n, eol=op is not None)
     # Don't leave the cursor on the line end, unless it didn't move forward.
     if pos < cur.pos and cur.col > 0 and cur.char() == "" and not visual:
         cur.col -= 1

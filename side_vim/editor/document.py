@@ -1,5 +1,5 @@
 from collections.abc import Sequence
-from typing import overload
+from typing import NamedTuple, overload
 
 from PySide6.QtGui import QTextCursor, QTextDocument
 from PySide6.QtWidgets import QPlainTextEdit
@@ -49,6 +49,10 @@ class DocumentLines(Lines):
         line = block.blockNumber()
         return Pos(line, self.col_at(line, position - block.position()))
 
+    def bounds(self, line: int) -> tuple[int, int]:
+        block = self.document.findBlockByNumber(line)
+        return block.position(), block.position() + block.length() - 1
+
     def span(self, r: Range) -> tuple[int, int]:
         if not r.linewise:
             return self.to_qt(r.start), self.to_qt(r.end)
@@ -56,6 +60,12 @@ class DocumentLines(Lines):
         first = document.findBlockByNumber(r.start.line)
         last = document.findBlockByNumber(r.end.line)
         return first.position(), last.position() + last.length() - 1
+
+
+class EditRange(NamedTuple):
+    lines: DocumentLines
+    span: Range
+    start: Pos
 
 
 class CommandTarget:

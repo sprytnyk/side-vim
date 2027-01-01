@@ -5,9 +5,8 @@ from PySide6.QtCore import Qt
 from PySide6.QtGui import QTextCursor, QTextDocument
 from PySide6.QtWidgets import QPlainTextEdit
 
-from side_vim.core.motions import move, visual_range
+from side_vim.core.motions import visual_range
 from side_vim.core.parser import Command
-from side_vim.core.search import Pattern, search
 from side_vim.editor.caret import Caret, char_width
 from side_vim.editor.document import KEEP_ANCHOR, DocumentLines
 from side_vim.mode import Mode
@@ -35,7 +34,6 @@ class Cursor:
         self.editor = editor
         self.mode = Mode.NORMAL
         self.enabled = True
-        self.search: tuple[Pattern, bool] | None = None
         # the screen column j and k aim for, valid while the cursor stays where we put it
         self._want: tuple[int, int, tuple[QTextDocument, int]] | None = None
         self._plain_cursor: tuple[int, bool] | None = None
@@ -46,7 +44,7 @@ class Cursor:
         self._visual: _Selection | None = None
         self.caret = Caret(editor)
         # the editor's interaction flags while Visual mode has turned DRAWS_CURSOR off
-        self.saved_flags: Qt.TextInteractionFlag | None = None
+        self._saved_flags: Qt.TextInteractionFlag | None = None
 
     @contextmanager
     def suspend_tracking(self) -> Iterator[None]:
@@ -56,9 +54,12 @@ class Cursor:
         finally:
             self.busy = False
 
+    def interaction_flags_changed(self) -> None:
+        self._saved_flags = None
+
     def read_only(self) -> bool:
         """The app made the editor read-only (Visual mode's own change doesn't count)."""
-        flags = self.saved_flags
+        flags = self._saved_flags
         if flags is None:
             flags = self.editor.textInteractionFlags()
         return not flags & Qt.TextInteractionFlag.TextEditable
@@ -119,36 +120,6 @@ class Cursor:
             return column
         return None
 
-    def move(self, command: Command) -> None:
-        assert command.motion is not None
-        lines = self.lines()
-        moved = move(
-            lines,
-            self.pos(lines),
-            command.motion,
-            command.count,
-            want=self.wanted(),
-            visual=self.mode in VISUAL_MODES,
-            tabstop=self.tabstop(),
-        )
-        if moved is None:
-            return
-        self.go(lines, moved.pos)
-        self.remember_column(moved.want)
-
-    def search_next(self, command: Command) -> None:
-        if self.search is None:
-            return
-        pattern, forward = self.search
-        lines = self.lines()
-        found = search(
-            lines, self.pos(lines), pattern, forward == (command.name == "n"), command.count
-        )
-        if found is None:
-            return
-        self.go(lines, found)
-        self.forget_column()
-
     def update(self) -> None:
         """A block cursor in Normal mode, the editor's own cursor in Insert mode. In
         Visual mode the editor's cursor is hidden and the Caret draws vim's.
@@ -193,13 +164,13 @@ class Cursor:
         (setReadOnly, or other flags), its change stays."""
         flags = self.editor.textInteractionFlags()
         if hide:
-            if self.saved_flags is None and flags & DRAWS_CURSOR:
-                self.saved_flags = flags
+            if self._saved_flags is None and flags & DRAWS_CURSOR:
+                self._saved_flags = flags
                 self.editor.setTextInteractionFlags(flags & ~DRAWS_CURSOR)
-        elif self.saved_flags is not None:
-            if flags == self.saved_flags & ~DRAWS_CURSOR:
-                self.editor.setTextInteractionFlags(self.saved_flags)
-            self.saved_flags = None
+        elif self._saved_flags is not None:
+            if flags == self._saved_flags & ~DRAWS_CURSOR:
+                self.editor.setTextInteractionFlags(self._saved_flags)
+            self._saved_flags = None
 
     def start_visual(self) -> None:
         if self._visual is None:

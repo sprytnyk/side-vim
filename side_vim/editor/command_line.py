@@ -58,12 +58,15 @@ class CommandLine(QWidget):
         self.hide()
 
     def eventFilter(self, watched: QObject, event: QEvent) -> bool:  # noqa: N802
-        if watched is self.field and event.type() == QEvent.Type.ShortcutOverride:
+        if watched is not self.field:
+            return super().eventFilter(watched, event)
+        kind = event.type()
+        if kind == QEvent.Type.ShortcutOverride:
             assert isinstance(event, QKeyEvent)
             if event.key() in (Qt.Key.Key_Escape, Qt.Key.Key_Return, Qt.Key.Key_Enter):
                 event.accept()
                 return True
-        if watched is self.field and event.type() == QEvent.Type.KeyPress:
+        elif kind == QEvent.Type.KeyPress:
             assert isinstance(event, QKeyEvent)
             if event.key() == Qt.Key.Key_Escape:
                 self.cancel()
@@ -72,7 +75,7 @@ class CommandLine(QWidget):
                 self.field.keyPressEvent(event)
                 event.accept()
                 return True
-        if watched is self.field and event.type() == QEvent.Type.FocusOut and self.isVisible():
+        elif kind == QEvent.Type.FocusOut and self.isVisible():
             assert isinstance(event, QFocusEvent)
             if event.reason() not in KEEPS_KEYS:
                 self._origin = None
